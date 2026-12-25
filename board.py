@@ -20,6 +20,11 @@ SIGNALS = Path("/var/lib/pi-board-signals/status.json")
 NETWORK = Path("/run/pi-board-network/status.json")
 USB = Path("/var/lib/pi-board-usb/status.json")
 USB_MOUNT = Path("/mnt/pi-backup")
+SCHEDULE = Path("/var/lib/pi-board-backups")
+ACTIONS = ("backup", "check")
+RESULTS = ("ok", "running", "maintaining", "drive", "readonly", "repository",
+           "partial", "backup", "retention", "integrity", "sources", "verification",
+           "configuration", "failed")
 WEB = Path(__file__).resolve().parent / "web"
 ROUTES = {"/": ("index.html", "text/html"), "/board.css": ("board.css", "text/css"),
           "/board.js": ("board.js", "text/javascript"), "/pi.svg": ("pi.svg", "image/svg+xml")}
@@ -93,13 +98,13 @@ def command(args, allow_partial=False):
         return ""
 
 
-def units(names, user=False):
+def units(names, user=False, upcoming=None):
     """Only request non-sensitive properties. Query separately from the web process for --user."""
     result = {}
     if not names:
         return result
     args = ["/usr/bin/systemctl"] + (["--user"] if user else [])
-    output = command(args + ["show", "--no-pager", "--property=Id,LoadState,ActiveState,Result",
+    output = command(args + ["show", "--no-pager", "--property=Id,LoadState,ActiveState,Result,NextElapseUSecRealtime",
                              "--", *sorted(names)], allow_partial=True)
     for block in output.strip().split("\n\n"):
         info = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
@@ -114,6 +119,10 @@ def units(names, user=False):
         elif state == "inactive" and info.get("Result") not in (None, "", "success"):
             state = "failed"
         result[name] = state if state in STATES else "unknown"
+        if upcoming is not None and state == "active" and name.endswith(".timer"):
+            next_run = system_time(info.get("NextElapseUSecRealtime"))
+            if next_run:
+                upcoming[name] = next_run
     return result
 
 
@@ -184,6 +193,14 @@ def job_states(job, statuses):
     return {k: statuses.get(job[k], "unknown") for k in ("unit", "timer")}
 
 
+def system_time(value):
+    try:
+        return int(datetime.strptime(value, "%a %Y-%m-%d %H:%M:%S UTC")
+                   .replace(tzinfo=timezone.utc).timestamp())
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def job_times(job, now, user=False):
     """Read completion and calendar data only. Never inspect application logs."""
     props = ("Id,LoadState,ActiveState,Result,ExecMainCode,ExecMainStatus,"
@@ -198,10 +215,8 @@ def job_times(job, now, user=False):
             continue
         timer = info.get("Id") == job["timer"]
         key = "NextElapseUSecRealtime" if timer else "ExecMainExitTimestamp"
-        try:
-            ts = int(datetime.strptime(info[key], "%a %Y-%m-%d %H:%M:%S UTC")
-                     .replace(tzinfo=timezone.utc).timestamp())
-        except (ValueError, KeyError, OverflowError):
+        ts = system_time(info.get(key))
+        if not ts:
             continue
         if timer and info.get("ActiveState") == "active" and ts > now:
             result["next"] = ts
@@ -270,15 +285,50 @@ def network_report(v, now):
     return result
 
 
+def drive_mounted():
+    try:
+        return USB_MOUNT.is_mount() and not USB_MOUNT.is_symlink()
+    except OSError:
+        return None
+
+
+def scheduled_status(statuses, upcoming, now, stale_hours):
+    result = {}
+    for action in ACTIONS:
+        prefix = "pi-board-restic@" + action
+        timer = prefix + ".timer"
+        service = statuses.get(prefix + ".service", "unknown")
+        data = read_report(SCHEDULE / (action + ".json"))
+        if not data and timer not in statuses and service == "unknown":
+            continue
+        row = {"timer": statuses.get(timer, "unknown"), "result": "unknown"}
+        if row["timer"] == "active" and upcoming.get(timer, 0) > now:
+            row["next"] = upcoming[timer]
+        if timestamp(data.get("attempt"), now) and data.get("result") in RESULTS:
+            row.update(attempt=data["attempt"], result=data["result"])
+        if timestamp(data.get("success"), now):
+            row["success"] = data["success"]
+            limit = stale_hours if action == "backup" else 35 * 24
+            row["overdue"] = now - data["success"] >= limit * 3600
+        if service in ("starting", "active"):
+            row["result"] = "running"
+        elif row["result"] in ("running", "maintaining"):
+            row["result"] = "unknown" if service == "unknown" else "interrupted"
+        elif service == "failed" and row["result"] in ("unknown", "ok"):
+            row["result"] = "failed"
+        if row["result"] == "ok" and not row.get("success"):
+            row["result"] = "unknown"
+        result[action] = row
+    if result:
+        result.update(mounted=drive_mounted(), hours=stale_hours)
+    return result
+
+
 def usb_status(now, stale_hours):
     report = read_report(USB)
     if report.get("source") != "restic" or not timestamp(report.get("checked"), now):
         return {}
-    try:
-        mounted = USB_MOUNT.is_mount() and not USB_MOUNT.is_symlink()
-    except OSError:
-        mounted = None
-    result = {"mounted": mounted, "checked": report["checked"], "hours": stale_hours}
+    result = {"mounted": drive_mounted(), "checked": report["checked"], "hours": stale_hours}
     for key in ("snapshot", "success"):
         if timestamp(report.get(key), report["checked"]):
             result[key] = report[key]
@@ -331,7 +381,9 @@ def snapshot(c):
     names = {a["unit"] for a in c["apps"] if "unit" in a} | {v["unit"], v["kill_switch"], b["timer"]}
     if j["scope"] == "system":
         names.update((j["unit"], j["timer"]))
-    statuses = units(names)
+    names.update(f"pi-board-restic@{a}.{kind}" for a in ACTIONS for kind in ("timer", "service"))
+    upcoming = {}
+    statuses = units(names, upcoming=upcoming)
     apps = [application(app, statuses) for app in c["apps"]]
     network = {"mesh": tailscale(), "interface": interface(v["interface"]),
                "wireguard": statuses.get(v["unit"], "unknown"),
@@ -350,7 +402,9 @@ def snapshot(c):
             job["next"] = data["next"]
     if j["scope"] == "system":
         job.update(job_times(j, now))
-    return {"time": now, "apps": apps, "usb": usb_status(now, b["stale_hours"]), "metrics": metrics(), "network": network,
+    return {"time": now, "apps": apps, "metrics": metrics(), "network": network,
+            "usb": usb_status(now, b["stale_hours"]),
+            "schedule": scheduled_status(statuses, upcoming, now, b["stale_hours"]),
             "job": job, "backup": backup_status(b, statuses, data, now)}
 
 

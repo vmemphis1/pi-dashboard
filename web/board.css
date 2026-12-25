@@ -97,3 +97,8 @@ footer {margin:22px 0 30px}
   .row {align-items:flex-start}
   .row .status {margin-top:2px}
 }
+#storage {margin-top:20px}
+#storage .row {flex-wrap:wrap}
+@media (min-width:800px) {
+  #storage-rows {display:grid; grid-template-columns:1fr 1fr; column-gap:36px}
+}

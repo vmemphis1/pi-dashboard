@@ -1,0 +1,11 @@
+[Unit]
+Description=Pi Board USB Restic backup schedule
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+AccuracySec=1min
+Unit=pi-board-restic@backup.service
+
+[Install]
+WantedBy=timers.target

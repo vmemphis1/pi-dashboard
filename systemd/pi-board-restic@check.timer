@@ -1,0 +1,11 @@
+[Unit]
+Description=Pi Board USB Restic check schedule
+
+[Timer]
+OnCalendar=*-*-01 05:00:00
+Persistent=true
+AccuracySec=1min
+Unit=pi-board-restic@check.service
+
+[Install]
+WantedBy=timers.target

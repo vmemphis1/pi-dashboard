@@ -1,0 +1,27 @@
+[Unit]
+Description=Pi Board USB Restic %i
+After=local-fs.target time-sync.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/pi-board-backup/worker.py %i
+TimeoutStartSec=18h
+Nice=15
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-/mnt/pi-backup /var/lib/pi-board-backups
+PrivateTmp=yes
+PrivateNetwork=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0

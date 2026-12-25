@@ -19,6 +19,7 @@
   <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12h8"/></symbol>
   <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></symbol>
   <symbol id="mesh" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></symbol>
+  <symbol id="drive" viewBox="0 0 24 24"><path d="M3 14l3-10h12l3 10M3 14h18v6H3zM6 17h1m3 0h1"/></symbol>
   <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
 </svg>
 <header>
@@ -49,6 +50,10 @@
       <div id="tasks"></div>
     </section>
   </div>
+  <section id="storage" class="panel list" hidden>
+    <h2><svg><use href="#drive"/></svg>USB backups</h2>
+    <div id="storage-rows"></div>
+  </section>
   <footer>Local checks only <span id="interval"></span></footer>
 </main>
 <noscript>Enable JavaScript to see local status.</noscript>

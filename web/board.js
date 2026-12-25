@@ -114,7 +114,47 @@ function network(n = {}) {
     row("Kill switch", "Unit "+kill+" · "+ruleText, ruleState)
   );
 }
-function tasks(job = {}, backup = {}, usb = {}) {
+function storage(schedule = {}) {
+  const {backup = {}, check = {}, mounted, hours} = schedule;
+  const section = byId("storage");
+  const rows = byId("storage-rows");
+  section.hidden = !schedule.backup && !schedule.check;
+  rows.replaceChildren();
+  if (section.hidden) return;
+  const issues = {
+    drive:"Check USB drive", readonly:"Read-only drive", repository:"Check repository",
+    partial:"Incomplete", backup:"Backup failed", verification:"Unverified",
+    retention:"Cleanup failed", integrity:"Check failed", configuration:"Check settings",
+    failed:"Failed", interrupted:"Interrupted", sources:"Check sources"
+  };
+  function outcome(item) {
+    if (issues[item.result]) return badge("", issues[item.result], "bad");
+    if (item.result === "running") return badge("", "Running", "warn");
+    if (item.result === "ok") return badge("", "Passed", "good");
+    return badge("unknown", item.attempt ? "Unknown" : "No result yet");
+  }
+  function scheduleRow(title,item) {
+    return row(title, item.next ? "Next · "+localDate(item.next) : "No next run reported",
+      badge(item.timer || "unknown",item.timer === "active" ? "Enabled" : null));
+  }
+  const checked = check.success ? "Last pass · "+localDate(check.success) : "No confirmed pass";
+  rows.append(
+    row("Backup drive","Warning after "+hours+" hours",mounted === true ? badge("", "Mounted", "good") :
+        mounted === false ? badge("", "Not mounted", "bad") : badge("unknown")),
+    scheduleRow("Daily backup",backup),
+    row("Last backup attempt",backup.attempt ? localDate(backup.attempt) : "Awaiting first run",outcome(backup)),
+    row("Last successful backup",backup.success ? localDate(backup.success) : "No confirmed backup yet",
+        backup.success ? (backup.overdue ? badge("", "Overdue", "bad") : badge("", "Recent", "good")) :
+        badge("unknown")),
+    scheduleRow("Monthly full check",check),
+    row("Repository integrity",checked,check.overdue && !issues[check.result] && check.result !== "running" ?
+      badge("", "Overdue", "warn") : outcome(check))
+  );
+}
+
+function tasks(job = {}, backup = {}, usb = {}, schedule = {}) {
+  storage(schedule);
+  const automated = schedule.backup || schedule.check;
   const running = job.unit === "starting" || job.unit === "active";
   const rows = [
     row(job.name || "Monitor", job.unit === "failed" ? "Most recent run failed" :
@@ -126,7 +166,7 @@ function tasks(job = {}, backup = {}, usb = {}) {
     row("Next run", job.next ? localDate(job.next) : "No upcoming time reported",
       job.next ? badge("", "Upcoming", "good") : badge("unknown"))
   ];
-  if (usb.checked) {
+  if (usb.checked && !automated) {
     rows.push(row("USB backup drive", "Checked "+localDate(usb.checked)+" · Warning after "+usb.hours+"h",
       usb.mounted === true ? badge("", "Mounted", "good") : usb.mounted === false ?
       badge("", "Not mounted", "bad") : badge("unknown")));
@@ -140,10 +180,10 @@ function tasks(job = {}, backup = {}, usb = {}) {
   if (backup.timer && (backup.timer !== "unknown" || backup.state !== "unconfigured")) {
     rows.push(row("LedgerHome timer", "Separate backup schedule", badge(backup.timer)));
   }
-  if (backup.state !== "unconfigured" || !usb.checked) {
+  if (backup.state !== "unconfigured" || (!usb.checked && !automated)) {
     const text = backup.timestamp ? localDate(backup.timestamp)+" · Marker only" :
       backup.state === "unconfigured" ? "USB metadata or success marker required" : "No reliable timestamp";
-    rows.push(row(usb.checked ? "LedgerHome backup" : "Last backup", text,
+    rows.push(row(usb.checked || automated ? "LedgerHome backup" : "Last backup", text,
       badge(backup.state || "unknown",backup.state === "stale" ? "Overdue" : null)));
   }
   byId("tasks").replaceChildren(...rows);
@@ -187,7 +227,7 @@ async function refresh() {
       metrics(data.metrics);
       applications(data.apps, true);
       network(data.network);
-      tasks(data.job,data.backup,data.usb);
+      tasks(data.job,data.backup,data.usb,data.schedule);
       deadline = start + data.ttl*1000;
       clearTimeout(expiry);
       expiry = setTimeout(() => unavailable("Readings expired. Waiting for new checks…"), deadline-Date.now());

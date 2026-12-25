@@ -2,7 +2,8 @@
 
 One private bookmark for a Raspberry Pi 400. Python 3.9+ on 64-bit Raspberry Pi OS,
 systemd, vanilla HTML/CSS/JS and a small original SVG. No packages to install with
-pip or npm. No databases, telemetry, CDN, provider requests, backup jobs or controls.
+pip or npm. No databases, telemetry, CDN, provider requests or web controls.
+Optional [scheduled USB backups](BACKUPS.md) run in a separate system service.
 This project is independent of the linked applications.
 
 **Trust boundary** — the only listener is HTTP on `127.0.0.1`. Use private Tailscale
@@ -63,6 +64,15 @@ files again. Config, optional owner units and Serve mappings stay in place.
 Use manual upgrade for customized system units. Inspect owner unit changes
 separately before copying them.
 
+### Automatic USB backups
+
+After installing or updating the dashboard, run `bash backup-schedule.sh` to
+opt into daily encrypted Restic backups at 03:00 Pi time and a monthly full
+integrity check. Requires an existing mounted repository. Review the
+[setup, source folders, retention and root-only password storage](BACKUPS.md)
+before enabling. The dashboard reports results automatically. No manual
+snapshot import or post-backup hook is needed for scheduled jobs.
+
 ### Optional network and USB checks
 
 On an existing installation, run these from the cloned project directory as the
@@ -71,6 +81,7 @@ same Pi user who installed the dashboard. Skip the update on a fresh clone.
 ```bash
 bash update.sh
 bash install.sh --network
+# Only for manual backups without the automatic schedule
 bash backup-status.sh
 ```
 
@@ -109,6 +120,9 @@ After an update that changes the optional network helper, run
 
 #### Restic on removable storage
 
+These instructions only concern **manual** backups. If you opted into the
+[automatic schedule](BACKUPS.md), skip this section.
+
 This integration expects an **existing** Restic repository directly under
 `/mnt/pi-backup`. No mount, initialization, backup, restore or scheduling is
 performed. Do not initialize the repository again. The first import asks for just
@@ -146,8 +160,7 @@ test. A failed backup skips the hook. A plain metadata refresh never advances
 success. The hook is opt-in and cannot reconstruct the exit code of a past run.
 
 The mount check and age warnings update automatically. Refresh snapshot metadata
-after other manual runs with `bash backup-status.sh`. No background job stores
-a repository password. The warning threshold is `backup.stale_hours` (48 hours
+after other manual runs with `bash backup-status.sh`. The manual importer does not store a repository password. The warning threshold is `backup.stale_hours` (48 hours
 by default). Adjust it for your own cadence. LedgerHome's timer and marker remain
 separate. No USB backup timer is assumed.
 
@@ -385,6 +398,10 @@ the verification checks. Do not rerun user creation, overwrite config or recreat
 Serve. Roll back with the same steps and the previous release and config.
 
 ## Uninstall
+
+If you enabled [scheduled backups](BACKUPS.md#updates-and-disabling), follow
+the separate removal steps first. The worker uses the pi-board group to share
+status, and keeps running independently of the web service.
 
 Inspect `sudo tailscale serve status`. Only if the mapping still belongs to this
 installation and points to its exact backend, remove that one mapping with
