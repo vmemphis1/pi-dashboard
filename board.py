@@ -1,5 +1,6 @@
 """Pi Board. A read-only HTTP service and a separate optional user sampler."""
 import argparse
+from datetime import datetime, timezone
 import concurrent.futures
 import http.server
 import json
@@ -16,6 +17,9 @@ import time
 
 LOOPBACK = "127.0.0.1"
 SIGNALS = Path("/var/lib/pi-board-signals/status.json")
+NETWORK = Path("/run/pi-board-network/status.json")
+USB = Path("/var/lib/pi-board-usb/status.json")
+USB_MOUNT = Path("/mnt/pi-backup")
 WEB = Path(__file__).resolve().parent / "web"
 ROUTES = {"/": ("index.html", "text/html"), "/board.css": ("board.css", "text/css"),
           "/board.js": ("board.js", "text/javascript"), "/pi.svg": ("pi.svg", "image/svg+xml")}
@@ -84,7 +88,7 @@ def command(args, allow_partial=False):
     try:
         return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=2, check=not allow_partial,
-                              text=True, encoding="utf-8").stdout
+                              text=True, encoding="utf-8", env=dict(os.environ, LC_ALL="C", TZ="UTC")).stdout
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return ""
 
@@ -180,6 +184,38 @@ def job_states(job, statuses):
     return {k: statuses.get(job[k], "unknown") for k in ("unit", "timer")}
 
 
+def job_times(job, now, user=False):
+    """Read completion and calendar data only. Never inspect application logs."""
+    props = ("Id,LoadState,ActiveState,Result,ExecMainCode,ExecMainStatus,"
+             "ExecMainExitTimestamp,NextElapseUSecRealtime")
+    args = ["/usr/bin/systemctl"] + (["--user"] if user else [])
+    raw = command(args + ["show", "--no-pager", "--property=" + props,
+                          "--", job["unit"], job["timer"]], allow_partial=True)
+    result = {}
+    for block in raw.strip().split("\n\n"):
+        info = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if info.get("LoadState") != "loaded":
+            continue
+        timer = info.get("Id") == job["timer"]
+        key = "NextElapseUSecRealtime" if timer else "ExecMainExitTimestamp"
+        try:
+            ts = int(datetime.strptime(info[key], "%a %Y-%m-%d %H:%M:%S UTC")
+                     .replace(tzinfo=timezone.utc).timestamp())
+        except (ValueError, KeyError, OverflowError):
+            continue
+        if timer and info.get("ActiveState") == "active" and ts > now:
+            result["next"] = ts
+        elif (info.get("Id") == job["unit"] and info.get("ActiveState") == "inactive"
+              and info.get("Result") == "success" and info.get("ExecMainCode") == "1"
+              and info.get("ExecMainStatus") == "0" and 0 < ts <= now):
+            result["last"] = ts
+    return result
+
+
+def timestamp(value, now):
+    return type(value) is int and 0 < value <= now
+
+
 def export_user(c, marker, target=SIGNALS):
     """Optional separate CLI mode for a user timer. No server runs in this mode."""
     j = c["job"]
@@ -187,6 +223,11 @@ def export_user(c, marker, target=SIGNALS):
     if j["scope"] == "user":
         data.update(job_states(j, units({j["unit"], j["timer"]}, user=True)))
         data["units"] = [j["unit"], j["timer"]]
+        data.update(job_times(j, data["time"], user=True))
+        old = read_report(target)
+        if (old.get("units") == data["units"] and timestamp(old.get("last"), data["time"])
+                and old["last"] > data.get("last", 0)):
+            data["last"] = old["last"]
     if c["backup"]["marker"] == "user" and marker:
         data["timestamp"] = marker_time(marker)
     with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as f:
@@ -195,19 +236,54 @@ def export_user(c, marker, target=SIGNALS):
     os.replace(f.name, target)
 
 
-def signals(now, source=SIGNALS):
+def read_report(source):
     try:
         with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
             info = os.fstat(f.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > 1024:
                 return {}
             data = json.loads(f.read(1025))
-        if (type(data["time"]) is int and 0 <= now - data["time"] <= 180
-                and now - data["time"] <= time.clock_gettime(time.CLOCK_BOOTTIME)):
-            return data
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
+        return data if type(data) is dict else {}
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {}
+
+
+def signals(now, source=SIGNALS):
+    data = read_report(source)
+    if (timestamp(data.get("time"), now) and now - data["time"] <= 180
+            and now - data["time"] <= time.clock_gettime(time.CLOCK_BOOTTIME)):
+        return data
     return {}
+
+
+def network_report(v, now):
+    if v["interface"] != "mullvad" or v["kill_switch"] != "pi-privacy-killswitch.service":
+        return {}
+    report = signals(now, NETWORK)
+    result = {}
+    if report.get("rules") in ("matched", "mismatch", "unknown"):
+        result["rules"] = report["rules"]
+    stamp = report.get("handshake")
+    if type(stamp) is int and 0 <= stamp <= now:
+        result.update(handshake=stamp, handshakeState=(
+            "never" if stamp == 0 else "recent" if now - stamp < 300 else "stale"))
+    return result
+
+
+def usb_status(now, stale_hours):
+    report = read_report(USB)
+    if report.get("source") != "restic" or not timestamp(report.get("checked"), now):
+        return {}
+    try:
+        mounted = USB_MOUNT.is_mount() and not USB_MOUNT.is_symlink()
+    except OSError:
+        mounted = None
+    result = {"mounted": mounted, "checked": report["checked"], "hours": stale_hours}
+    for key in ("snapshot", "success"):
+        if timestamp(report.get(key), report["checked"]):
+            result[key] = report[key]
+            result[key + "Stale"] = now - report[key] >= stale_hours * 3600
+    return result
 
 
 def backup_status(config, statuses, data, now):
@@ -261,13 +337,20 @@ def snapshot(c):
                "wireguard": statuses.get(v["unit"], "unknown"),
                "kill": statuses.get(v["kill_switch"], "unknown")}
     now = int(time.time())
+    network.update(network_report(v, now))
     data = signals(now) if b["marker"] == "user" or j["scope"] == "user" else {}
     job = {"name": j["name"], **job_states(j, statuses if j["scope"] == "system" else {})}
     if j["scope"] == "user" and data.get("units") == [j["unit"], j["timer"]]:
         for k in ("timer", "unit"):
             if data.get(k) in STATES:
                 job[k] = data[k]
-    return {"time": now, "apps": apps, "metrics": metrics(), "network": network,
+        if timestamp(data.get("last"), now):
+            job["last"] = data["last"]
+        if job["timer"] == "active" and type(data.get("next")) is int and now < data["next"] < 253402300800:
+            job["next"] = data["next"]
+    if j["scope"] == "system":
+        job.update(job_times(j, now))
+    return {"time": now, "apps": apps, "usb": usb_status(now, b["stale_hours"]), "metrics": metrics(), "network": network,
             "job": job, "backup": backup_status(b, statuses, data, now)}
 
 
@@ -282,6 +365,11 @@ class Cache:
         while True:
             try:
                 data = snapshot(self.config)
+                previous = self.sample
+                if previous and previous[1] and self.config["job"]["scope"] == "system":
+                    last = previous[1]["job"].get("last")
+                    if timestamp(last, data["time"]) and last > data["job"].get("last", 0):
+                        data["job"]["last"] = last
                 self.sample = (time.monotonic(), data)
             except Exception:
                 # Discard an incomplete sample. Never log subprocess data or paths.

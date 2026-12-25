@@ -73,9 +73,7 @@ footer {margin:22px 0 30px}
   .stat+.stat {border-left:1px solid var(--edge); border-top:0}
   .heading {margin:28px 0 15px}
   #apps,.lower {gap:15px}
-  .lower {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch}
-  .list {display:flex; flex-direction:column}
-  #network,#tasks {flex:1; display:grid; grid-template-rows:repeat(3,1fr)}
+  .lower {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
 }
 @media (min-width:860px) {
   .tile {padding:21px; gap:16px}
@@ -95,3 +93,7 @@ footer {margin:22px 0 30px}
   .actions {gap:5px; font-size:11px}
 }
 @media (prefers-reduced-motion:reduce) {button:disabled svg {animation:none}}
+@media (max-width:410px) {
+  .row {align-items:flex-start}
+  .row .status {margin-top:2px}
+}

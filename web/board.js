@@ -90,31 +90,63 @@ function row(label, detail, status) {
   node.append(body,status);
   return node;
 }
+function localDate(ts, seconds = false) {
+  return new Date(ts*1000).toLocaleString(undefined,
+    {dateStyle:"medium",timeStyle:seconds ? "medium" : "short"});
+}
+
 function network(n = {}) {
-  const mesh = n.mesh || "unknown";
-  const wire = n.wireguard || "unknown";
-  const kill = n.kill || "unknown";
-  const vpn = n.interface || "unknown";
+  const wire = labels[n.wireguard || "unknown"].toLowerCase();
+  const kill = labels[n.kill || "unknown"].toLowerCase();
+  const recent = n.handshakeState === "recent";
+  const handshake = n.handshake ? localDate(n.handshake,true) :
+    n.handshakeState === "never" ? "No handshake since startup" : "No current reading";
+  const ruleState = n.rules === "matched" ? badge("", "Rules match", "good") :
+    n.rules === "mismatch" ? badge("", "Check rules", "bad") : badge("unknown","Unverified");
+  const ruleText = n.rules === "matched" ? "Forwarding and DNS rules match" :
+    n.rules === "mismatch" ? "Expected rules missing or different" : "No verified rule match";
   byId("network").replaceChildren(
-    row("Tailscale", "Local node status", badge(mesh)),
-    row("Mullvad", "WireGuard unit "+labels[wire].toLowerCase()+" · Exit unverified", badge(vpn)),
-    row("Kill switch", "Firewall rules unverified", badge(kill, kill === "active" ? "Unit active" : null,
-      kill === "active" ? "" : undefined))
+    row("Tailscale", "Local node status", badge(n.mesh || "unknown")),
+    row("Mullvad", "WireGuard unit "+wire+" · Exit unverified", badge(n.interface || "unknown")),
+    row("Last handshake", handshake, recent ? badge("", "Under 5 min", "good") :
+      n.handshakeState === "stale" ? badge("", "5 min or more", "warn") :
+      n.handshakeState === "never" ? badge("", "None", "warn") : badge("unknown")),
+    row("Kill switch", "Unit "+kill+" · "+ruleText, ruleState)
   );
 }
-function tasks(job = {}, backup = {}) {
-  const ts = backup.timestamp;
-  const date = ts ? new Date(ts*1000).toLocaleString(undefined, {dateStyle:"medium",timeStyle:"short"}) : "";
-  const detail = date ? date+" · Marker only" :
-    backup.state === "unconfigured" ? "No marker configured" : "No reliable timestamp";
-  const service = job.unit || "unknown";
-  byId("tasks").replaceChildren(
-    row(job.name || "Monitor", "Oneshot "+labels[service].toLowerCase(),
-      service === "failed" ? badge("failed","Run failed") :
-      badge(job.timer || "unknown", job.timer === "active" ? "Scheduled" : null)),
-    row("Backup timer", "System schedule", badge(backup.timer || "unknown")),
-    row("Last backup", detail, badge(backup.state || "unknown"))
-  );
+function tasks(job = {}, backup = {}, usb = {}) {
+  const running = job.unit === "starting" || job.unit === "active";
+  const rows = [
+    row(job.name || "Monitor", job.unit === "failed" ? "Most recent run failed" :
+      running ? "Run in progress" : job.unit === "inactive" ? "Idle between runs" : "Run state unknown",
+      job.unit === "failed" ? badge("failed","Run failed") :
+        badge(job.timer || "unknown", job.timer === "active" ? "Scheduled" : null)),
+    row("Last successful run", job.last ? localDate(job.last) : "No confirmed completion",
+      job.last ? badge("", "Exited OK", "good") : badge("unknown")),
+    row("Next run", job.next ? localDate(job.next) : "No upcoming time reported",
+      job.next ? badge("", "Upcoming", "good") : badge("unknown"))
+  ];
+  if (usb.checked) {
+    rows.push(row("USB backup drive", "Checked "+localDate(usb.checked)+" · Warning after "+usb.hours+"h",
+      usb.mounted === true ? badge("", "Mounted", "good") : usb.mounted === false ?
+      badge("", "Not mounted", "bad") : badge("unknown")));
+    rows.push(row("Last imported snapshot", usb.snapshot ? localDate(usb.snapshot)+" · Completeness unverified" :
+      "No snapshot date", usb.snapshotStale ? badge("", "Overdue", "warn") :
+      usb.snapshot ? badge("", "Imported") : badge("unknown")));
+    rows.push(row("Last successful backup", usb.success ? localDate(usb.success)+" · Reported by backup hook" :
+      "No successful exit recorded", usb.successStale ? badge("", "Overdue", "bad") :
+      usb.success ? badge("", "Reported", "good") : badge("unknown")));
+  }
+  if (backup.timer && (backup.timer !== "unknown" || backup.state !== "unconfigured")) {
+    rows.push(row("LedgerHome timer", "Separate backup schedule", badge(backup.timer)));
+  }
+  if (backup.state !== "unconfigured" || !usb.checked) {
+    const text = backup.timestamp ? localDate(backup.timestamp)+" · Marker only" :
+      backup.state === "unconfigured" ? "USB metadata or success marker required" : "No reliable timestamp";
+    rows.push(row(usb.checked ? "LedgerHome backup" : "Last backup", text,
+      badge(backup.state || "unknown",backup.state === "stale" ? "Overdue" : null)));
+  }
+  byId("tasks").replaceChildren(...rows);
 }
 
 let timer, expiry, previous, deadline = 0;
@@ -155,7 +187,7 @@ async function refresh() {
       metrics(data.metrics);
       applications(data.apps, true);
       network(data.network);
-      tasks(data.job,data.backup);
+      tasks(data.job,data.backup,data.usb);
       deadline = start + data.ttl*1000;
       clearTimeout(expiry);
       expiry = setTimeout(() => unavailable("Readings expired. Waiting for new checks…"), deadline-Date.now());

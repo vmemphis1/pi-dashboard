@@ -63,6 +63,94 @@ files again. Config, optional owner units and Serve mappings stay in place.
 Use manual upgrade for customized system units. Inspect owner unit changes
 separately before copying them.
 
+### Optional network and USB checks
+
+On an existing installation, run these from the cloned project directory as the
+same Pi user who installed the dashboard. Skip the update on a fresh clone.
+
+```bash
+bash update.sh
+bash install.sh --network
+bash backup-status.sh
+```
+
+The ETF user timer helper already installed by Quick start automatically uses the
+new code on its next run. It now reads the calendar timer's actual next elapse
+from systemd and the service's last clean exit. If you previously skipped the owner
+helper, see step 4. No ETF database or Telegram logs are read.
+
+#### WireGuard and Pi Privacy
+
+The network option installs a separate systemd timer and short-lived, non-root
+system account with **CAP_NET_ADMIN**. This capability is powerful. Review
+`network_check.py` and `systemd/pi-board-network.service` before accepting.
+The isolated helper only executes fixed local read commands. It cannot receive
+HTTP requests, has no IP access and does not read the dashboard's configuration.
+The web service never receives that capability or access to sudo.
+
+About once per minute the helper checks `wg show mullvad latest-handshakes` and
+the loaded `inet pi_privacy` table. It saves only a sample time, handshake time
+and rule comparison under `/run/pi-board-network/`. No peer keys, firewall
+listings, credentials or addresses are sent to the browser. Reports expire after
+three minutes. Check `systemctl is-active pi-board-network.timer` after setup.
+
+- **Handshake** shows the last successful exchange for the single Mullvad peer.
+  Five minutes without an exchange gives a warning. An idle tunnel can be quiet.
+  A recent exchange cannot prove which route a client uses.
+- **Rules match** requires both complete ordered chains, expected interfaces,
+  priorities, IPv4 restriction, forwarding drop and DNS drops for the local Pi-hole
+  and Unbound UIDs. This targets the standard [Pi Privacy Mullvad rules](https://github.com/vmemphis1/pi-privacy/blob/HEAD/lib/pi-privacy-vpn).
+  Custom rules or different nft formatting may show Check rules. A missing tool,
+  unreadable state or unsupported setup stays unverified. No packet or leak test
+  is performed. Use Pi Privacy's own procedure to verify actual forwarding.
+
+After an update that changes the optional network helper, run
+`bash install.sh --network` again to review and refresh it separately.
+
+#### Restic on removable storage
+
+This integration expects an **existing** Restic repository directly under
+`/mnt/pi-backup`. No mount, initialization, backup, restore or scheduling is
+performed. Do not initialize the repository again. The first import asks for just
+the repository folder name. It saves that name privately under
+`~/.config/pi-board/usb-repository`. Use only a trusted drive. Restic itself
+prompts for the password on the Pi. Never put it in dashboard config or Git.
+
+`bash backup-status.sh` uses a read-only local `sudo restic --no-lock --no-cache`
+snapshot listing. Run it after other Restic operations finish. Only dates from
+the newest listed snapshots are retained. The marker contains no file paths,
+snapshot IDs, hostnames, passwords or backup contents. The dashboard reads
+`/var/lib/pi-board-usb/status.json` and checks whether the mount point exists.
+Mounted means a filesystem is mounted there. It does not verify device identity.
+Disconnecting the drive does not erase historical dates.
+
+**A snapshot alone is insufficient evidence of a successful backup.** Restic can
+save an incomplete snapshot and [return exit code 3](https://restic.readthedocs.io/en/stable/040_backup.html).
+The first import leaves success unknown. To record future successful runs,
+first perform that initial import. Then append the following suffix to your
+existing manual Restic **backup** command for this exact repository, using the
+absolute path to your clone if it differs.
+
+```bash
+&& bash "$HOME/pi-dashboard/backup-status.sh" --after-success
+```
+
+Use the suffix on the **same command line**, directly after the backup command,
+without a pipeline or intervening commands. Do not execute the hook on its own.
+It trusts the caller's successful exit, imports the latest snapshot again (Restic
+may ask for the password again), and accepts only a newer snapshot less than a
+day old. Use a single writer and no concurrent backups. It records the snapshot's
+end time where available, otherwise its snapshot time. It never substitutes the
+current time for a missing backup date. This is a reported success, not a restore
+test. A failed backup skips the hook. A plain metadata refresh never advances
+success. The hook is opt-in and cannot reconstruct the exit code of a past run.
+
+The mount check and age warnings update automatically. Refresh snapshot metadata
+after other manual runs with `bash backup-status.sh`. No background job stores
+a repository password. The warning threshold is `backup.stale_hours` (48 hours
+by default). Adjust it for your own cadence. LedgerHome's timer and marker remain
+separate. No USB backup timer is assumed.
+
 ### Troubleshooting and manual setup
 
 Run `bash install.sh --check` for offline package tests only. If the installer
@@ -200,7 +288,7 @@ systemctl --user list-timers pi-board-signals.timer etf-monitor.timer
 ```
 
 The owner process writes only normalized unit states, configured job unit names,
-sample time and an optional marker timestamp to a small atomic JSON file once a
+sample time, job timestamps and an optional marker timestamp to a small atomic JSON file once a
 minute. It never listens on a socket. If the user manager stops at logout, data
 expires. Check the existing user manager and boot behavior. This setup does not
 enable lingering or alter other timers. Missing, invalid, future, pre-boot or
@@ -264,9 +352,9 @@ next planned reboot. Never post real hostnames, status reports or secrets.
 | Apps | Online requires active unit and accepted local TCP connection. Reachable means TCP alone. Inactive, failed, starting, stopping, unknown and unreachable stay distinct. Unreachable takes precedence when TCP refuses or times out. Hover for both checks. A local listener cannot prove an app, its data or its Serve path works. |
 | Host | Available root storage as a share of total, RAM used from MemAvailable, one-minute load, uptime and thermal zone 0. Missing readings show dashes. |
 | Tailscale | Local `tailscale status --json --peers=false` must report Running and Self.Online for Online. No peer list, IP, node name or raw output is served. Missing permissions or unsupported output can leave this Unknown. |
-| Mullvad and kill switch | The interface UP flag and systemd units are independent observations. Unit active and Interface up are neutral. They cannot establish a recent handshake, selected exit, egress IP, DNS path or effective firewall rules. **Treat protection as unverified.** The dashboard never changes routing or enforces a kill switch. Follow the privacy project's separate verification procedure. |
-| ETF | Scheduled means timer active. An inactive oneshot between runs is normal. Neither proves a successful review. A failed service is flagged. |
-| Backup | System timer and marker are separate. Recent or stale describes only the age of the selected marker. No timestamp is inferred from uptime or the timer. |
+| Mullvad and kill switch | The UP flag and systemd units are independent observations. Optional network checks compare the latest handshake and loaded Pi Privacy rules. **Exit routing and effective leak protection remain unverified.** |
+| ETF | Scheduled means the timer is active. A successful run requires a real, past service exit time, normal exit code 0 and systemd success. The owner helper remembers the last success across failures, the system-scope version only in memory. Missing history stays unknown. Next run is the calendar timer estimate. Neither proves Telegram delivery. |
+| Backup | LedgerHome marker and USB snapshot dates are separate. The USB post-success hook records reported completion only. Overdue means the configured age threshold has been reached. No timestamp is inferred from uptime or a timer. |
 
 The config accepts 1–12 apps. Each has a `name` and `port`. Optional keys are
 `path` (simple local path), `local_port`, `unit`, `probe` (default false) and
@@ -302,6 +390,25 @@ Inspect `sudo tailscale serve status`. Only if the mapping still belongs to this
 installation and points to its exact backend, remove that one mapping with
 `sudo tailscale serve --tcp=8090 off` (substitute the chosen port). Verify the
 remaining list. If it was never added or has changed, skip that command.
+
+If installed, remove the optional network sampler **before** deleting the service group.
+
+```bash
+sudo systemctl disable --now pi-board-network.timer
+sudo systemctl stop pi-board-network.service
+sudo rm /etc/systemd/system/pi-board-network.service /etc/systemd/system/pi-board-network.timer
+sudo rm /opt/pi-board/network_check.py
+sudo systemctl daemon-reload
+```
+
+The temporary network report expires and vanishes at reboot. For USB monitoring,
+remove the hook suffix from your backup command. To remove only the dashboard's
+local metadata, run the following as the owner. Leave the USB repository alone.
+
+```bash
+rm ~/.config/pi-board/usb-repository /var/lib/pi-board-usb/status.json
+sudo rmdir /var/lib/pi-board-usb
+```
 
 For the optional helper only, as the same owner, remove just its units and output.
 

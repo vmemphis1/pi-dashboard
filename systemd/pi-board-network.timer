@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Pi Privacy and Mullvad locally once per minute
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

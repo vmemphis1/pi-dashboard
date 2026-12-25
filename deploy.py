@@ -240,9 +240,42 @@ def offer_serve(c):
     print("Check from an allowed phone and confirm a denied client cannot connect.")
 
 
+def install_network():
+    config = load_config(CONFIG)
+    ensure(config["vpn"]["interface"] == "mullvad"
+           and config["vpn"]["kill_switch"] == "pi-privacy-killswitch.service",
+           "The network sampler currently supports the Pi Privacy Mullvad profile only.")
+    ensure(UNIT.is_file() and APP.is_dir() and not APP.is_symlink()
+           and APP.stat().st_uid == 0 and not APP.stat().st_mode & 0o022,
+           "Check that the dashboard has been installed in a root-owned directory first.")
+    print("The optional system timer reads wg handshake time and nftables rules once a minute.")
+    print("Only its isolated helper gets CAP_NET_ADMIN. The dashboard keeps zero capabilities.")
+    if not ask("Install or refresh the separate network sampler?"):
+        return
+    names = ("pi-board-network.service", "pi-board-network.timer")
+    paths = [APP / "network_check.py", *(UNIT.parent / n for n in names)]
+    for path in paths:
+        if os.path.lexists(path):
+            ensure(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0,
+                   "Unexpected network helper path. Inspect the installation first.")
+    if any(path.exists() for path in paths):
+        ensure(all(path.exists() for path in paths)
+               and "ExecStart=/usr/bin/python3 -IB /opt/pi-board/network_check.py"
+               in paths[1].read_text().splitlines(), "Existing helper files need manual review.")
+    admin("install", "-m", "0644", ROOT / "network_check.py", paths[0])
+    for name in names:
+        admin("install", "-m", "0644", ROOT / "systemd" / name, UNIT.parent / name)
+    admin("systemd-analyze", "verify", *paths[1:])
+    admin("systemctl", "daemon-reload")
+    admin("systemctl", "enable", "--now", names[1])
+    admin("systemctl", "start", names[0])
+    print("Sampler started. Allow one dashboard update interval for the report.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--network", action="store_true", help="enable separate network checks")
     mode.add_argument("--upgrade", action="store_true")
     mode.add_argument("--serve", action="store_true", help="offer private Serve for an existing install")
     mode.add_argument("--check", action="store_true", help="test package without installing")
@@ -257,6 +290,8 @@ def main():
         return
     for name in ("sudo", "systemctl", "ss", "systemd-analyze"):
         ensure(shutil.which(name), f"Missing {name}. See README.md.")
+    if args.network:
+        return install_network()
     if args.upgrade:
         return upgrade()
     if args.serve:
