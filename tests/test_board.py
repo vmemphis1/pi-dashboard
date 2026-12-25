@@ -113,12 +113,15 @@ ActiveState=active
             source.write_text("redacted")
             stamp = now - 49 * 3600
             os.utime(source, (stamp, stamp))
+            # Export queries the user manager separately for state and timing.
             with patch("board.units", return_value={"etf-monitor.timer":"active",
-                                                   "etf-monitor.service":"inactive"}):
+                                                   "etf-monitor.service":"inactive"}), \
+                 patch("board.job_times", return_value={}):
                 board.export_user(c, source, target)
             data = board.signals(int(time.time()), target)
             self.assertNotIn("redacted", target.read_text())
-            with patch("board.signals", return_value=data), patch("board.command",return_value=""), \
+            with patch("board.read_report", side_effect=lambda p: data if p == board.SIGNALS else {}), \
+                 patch("board.command",return_value=""), \
                  patch("board.probe",return_value="unknown"):
                 sample = board.snapshot(c)
             self.assertEqual(sample["job"], {"name":"ETF monitor","timer":"active","unit":"inactive"})

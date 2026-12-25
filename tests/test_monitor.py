@@ -94,6 +94,21 @@ class Monitoring(unittest.TestCase):
         with patch("board.command",return_value=CALENDAR):
             self.assertNotIn("next",board.job_times(self.c["job"],1767774601))
 
+    def test_user_calendar_reaches_dashboard(self):
+        # Simulate a Pi with an installed user timer and a completed oneshot.
+        with TemporaryDirectory() as folder, patch("board.time.time", return_value=1767700000):
+            target = Path(folder) / "status.json"
+            with patch("board.command", return_value=CALENDAR):
+                board.export_user(self.c, None, target)
+            exported = board.read_report(target)
+            with patch("board.read_report", side_effect=lambda p: exported if p == board.SIGNALS else {}), \
+                    patch("board.command", return_value=""), patch("board.probe", return_value="unknown"):
+                sample = board.snapshot(self.c)
+            self.assertEqual(sample["job"], {
+                "name": "ETF monitor", "unit": "inactive", "timer": "active",
+                "last": 1767688226, "next": 1767774600,
+            })
+
     def test_last_success_survives_failure(self):
         with TemporaryDirectory() as folder:
             f = Path(folder)/"report"
