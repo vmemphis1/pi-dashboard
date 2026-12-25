@@ -37,7 +37,8 @@ function metrics(m = {}) {
     const node = make("div", "stat", label);
     const big = make("div", "value", value ?? "—");
     if (value != null && unit) big.append(make("small", "", unit));
-    node.append(big, make("div","secondary", detail || "Unavailable"));
+    node.append(big);
+    if (detail || value == null) node.append(make("div","secondary", detail || "Unavailable"));
     if (percent != null) {
       const bar = make("progress");
       bar.max = 100;
@@ -55,15 +56,12 @@ function metrics(m = {}) {
   }
   byId("stats").replaceChildren(
     capacity("Storage free", m.disk), capacity("RAM used", m.ram),
-    stat("CPU temperature", m.temperature?.toFixed(1), " °C", m.temperature != null && "Thermal zone 0"),
+    stat("CPU temperature", m.temperature?.toFixed(1), " °C"),
     stat("System load", m.load?.toFixed(2), "", m.load != null && "1 minute average")
   );
 }
 
 function applications(apps, available) {
-  const reachable = apps.filter(a => a.probe === "reachable").length;
-  const checked = apps.filter(a => ["reachable","unreachable"].includes(a.probe)).length;
-  byId("count").textContent = available && checked ? reachable+" of "+checked+" reachable" : "";
   const focused = [...byId("apps").children].indexOf(document.activeElement);
   byId("apps").replaceChildren(...apps.map(app => {
     const tile = make("a", "tile");
@@ -96,26 +94,22 @@ function localDate(ts, seconds = false) {
 }
 
 function network(n = {}) {
-  const wire = labels[n.wireguard || "unknown"].toLowerCase();
-  const kill = labels[n.kill || "unknown"].toLowerCase();
   const recent = n.handshakeState === "recent";
   const handshake = n.handshake ? localDate(n.handshake,true) :
     n.handshakeState === "never" ? "No handshake since startup" : "No current reading";
   const ruleState = n.rules === "matched" ? badge("", "Rules match", "good") :
     n.rules === "mismatch" ? badge("", "Check rules", "bad") : badge("unknown","Unverified");
-  const ruleText = n.rules === "matched" ? "Forwarding and DNS rules match" :
-    n.rules === "mismatch" ? "Expected rules missing or different" : "No verified rule match";
   byId("network").replaceChildren(
-    row("Tailscale", "Local node status", badge(n.mesh || "unknown")),
-    row("Mullvad", "WireGuard unit "+wire+" · Exit unverified", badge(n.interface || "unknown")),
+    row("Tailscale", null, badge(n.mesh || "unknown")),
+    row("Mullvad", n.wireguard === "failed" ? "WireGuard service failed" : null, badge(n.interface || "unknown")),
     row("Last handshake", handshake, recent ? badge("", "Under 5 min", "good") :
       n.handshakeState === "stale" ? badge("", "5 min or more", "warn") :
       n.handshakeState === "never" ? badge("", "None", "warn") : badge("unknown")),
-    row("Kill switch", "Unit "+kill+" · "+ruleText, ruleState)
+    row("Kill switch", n.kill === "failed" ? "Service failed" : null, ruleState)
   );
 }
 function storage(schedule = {}) {
-  const {backup = {}, check = {}, mounted, hours} = schedule;
+  const {backup = {}, check = {}, mounted} = schedule;
   const section = byId("storage");
   const rows = byId("storage-rows");
   section.hidden = !schedule.backup && !schedule.check;
@@ -137,9 +131,9 @@ function storage(schedule = {}) {
     return row(title, item.next ? "Next · "+localDate(item.next) : "No next run reported",
       badge(item.timer || "unknown",item.timer === "active" ? "Enabled" : null));
   }
-  const checked = check.success ? "Last pass · "+localDate(check.success) : "No confirmed pass";
+  const checked = check.success ? "Last pass · "+localDate(check.success) : null;
   rows.append(
-    row("Backup drive","Warning after "+hours+" hours",mounted === true ? badge("", "Mounted", "good") :
+    row("Backup drive",null,mounted === true ? badge("", "Mounted", "good") :
         mounted === false ? badge("", "Not mounted", "bad") : badge("unknown")),
     scheduleRow("Daily backup",backup),
     row("Last backup attempt",backup.attempt ? localDate(backup.attempt) : "Awaiting first run",outcome(backup)),
@@ -158,7 +152,7 @@ function tasks(job = {}, backup = {}, usb = {}, schedule = {}) {
   const running = job.unit === "starting" || job.unit === "active";
   const rows = [
     row(job.name || "Monitor", job.unit === "failed" ? "Most recent run failed" :
-      running ? "Run in progress" : job.unit === "inactive" ? "Idle between runs" : "Run state unknown",
+      running ? "Run in progress" : job.unit === "inactive" ? null : "Run state unknown",
       job.unit === "failed" ? badge("failed","Run failed") :
         badge(job.timer || "unknown", job.timer === "active" ? "Scheduled" : null)),
     row("Last successful run", job.last ? localDate(job.last) : "No confirmed completion",
@@ -167,7 +161,7 @@ function tasks(job = {}, backup = {}, usb = {}, schedule = {}) {
       job.next ? badge("", "Upcoming", "good") : badge("unknown"))
   ];
   if (usb.checked && !automated) {
-    rows.push(row("USB backup drive", "Checked "+localDate(usb.checked)+" · Warning after "+usb.hours+"h",
+    rows.push(row("USB backup drive", "Checked "+localDate(usb.checked),
       usb.mounted === true ? badge("", "Mounted", "good") : usb.mounted === false ?
       badge("", "Not mounted", "bad") : badge("unknown")));
     rows.push(row("Last imported snapshot", usb.snapshot ? localDate(usb.snapshot)+" · Completeness unverified" :
@@ -194,7 +188,6 @@ function unavailable(message) {
   byId("error").hidden = false;
   byId("error").textContent = message;
   byId("update").textContent = "No current data";
-  byId("interval").textContent = "";
   metrics();
   applications(previous?.apps || [], false);
   network();
@@ -223,7 +216,6 @@ async function refresh() {
       byId("error").hidden = true;
       byId("update").textContent = "Checked "+new Date(data.time*1000).toLocaleTimeString(
         undefined,{hour:"2-digit", minute:"2-digit", second:"2-digit"});
-      byId("interval").textContent = "Checks every "+data.interval+"s";
       metrics(data.metrics);
       applications(data.apps, true);
       network(data.network);

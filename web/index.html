@@ -10,7 +10,6 @@
 </head>
 <body>
 <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="board" viewBox="0 0 32 32"><path d="m3 9 13-6 13 6-13 6zM3 16l13 6 13-6M3 23l13 6 13-6"/></symbol>
   <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
   <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 10V7H5a2 2 0 0 1-.4-4L17 2v5M3 5v13q0 3 3 3h14v-5M21 11h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
@@ -22,24 +21,23 @@
   <symbol id="drive" viewBox="0 0 24 24"><path d="M3 14l3-10h12l3 10M3 14h18v6H3zM6 17h1m3 0h1"/></symbol>
   <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
 </svg>
-<header>
-  <div class="brand"><svg><use href="#board"/></svg>Pi Board</div>
-  <div class="actions"><span id="update" role="status">Connecting…</span>
-    <button aria-label="Refresh cached status" title="Refresh cached status" id="refresh"><svg><use href="#refresh-icon"/></svg></button>
-  </div>
-</header>
 <main>
   <div id="error" role="alert" hidden></div>
   <section class="hero panel" aria-label="System">
     <div class="intro">
-      <div class="eyebrow">System overview</div>
       <h1>Raspberry Pi 400</h1>
-      <div id="uptime">Uptime unknown</div>
+      <div class="meta">
+        <span id="uptime">Uptime unknown</span>
+        <div class="actions">
+          <span id="update" role="status">Connecting…</span>
+          <button aria-label="Refresh cached status" title="Refresh cached status" id="refresh"><svg><use href="#refresh-icon"/></svg></button>
+        </div>
+      </div>
     </div>
     <div id="stats"></div>
   </section>
   <section class="applications">
-    <div class="heading"><h2>Applications</h2><span id="count"></span></div>
+    <h2 class="heading">Applications</h2>
     <div id="apps"></div>
   </section>
   <div class="lower">
@@ -54,7 +52,6 @@
     <h2><svg><use href="#drive"/></svg>USB backups</h2>
     <div id="storage-rows"></div>
   </section>
-  <footer>Local checks only <span id="interval"></span></footer>
 </main>
 <noscript>Enable JavaScript to see local status.</noscript>
 </body>

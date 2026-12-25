@@ -13,6 +13,7 @@ from unittest import TestCase
 from unittest.mock import patch, call
 
 import deploy as d
+import network_check
 
 
 class Setup(TestCase):
@@ -124,8 +125,8 @@ class Setup(TestCase):
         with patch("deploy.time.time", return_value=1000), patch("deploy.admin") as admin:
             admin.return_value = '{"time":995,"rules":"matched","handshake":970}'
             d.verify_network_report(990)
-            admin.assert_called_once_with("runuser","-u","pi-board","--","/usr/bin/head",
-                                          "-c","1025",d.board.NETWORK,capture=True)
+            admin.assert_called_once_with("runuser","-u","pi-board","-g","pi-board","--",
+                                          "/usr/bin/head","-c","1025",d.board.NETWORK,capture=True)
             for stamp in (800,989,1001):
                 admin.return_value = json.dumps({"time":stamp})
                 with self.assertRaises(SystemExit):
@@ -134,10 +135,36 @@ class Setup(TestCase):
             with self.assertRaisesRegex(SystemExit,"cannot read"):
                 d.verify_network_report(990)
 
+    def test_sampler_avoids_legacy_private_path(self):
+        self.assertEqual(d.board.NETWORK, network_check.REPORT)
+        self.assertEqual(d.board.NETWORK, Path("/run/pi-board-sampler/status.json"))
+        temp = Path(self.enter(tempfile.TemporaryDirectory()))
+        old = temp / "private"
+        old.mkdir(mode=0o700)
+        (temp / "pi-board-network").symlink_to(old)
+        directory = temp / d.board.NETWORK.parent.name
+        self.enter(patch.object(d.board, "NETWORK", directory / "status.json"))
+        self.enter(patch("deploy.pwd.getpwnam",return_value=SimpleNamespace(pw_uid=os.getuid())))
+        self.enter(patch("deploy.grp.getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())))
+        d.check_network_directory()
+        with self.assertRaisesRegex(SystemExit,"did not create"):
+            d.check_network_directory(required=True)
+        directory.symlink_to(old)
+        with self.assertRaisesRegex(SystemExit,"ownership"):
+            d.check_network_directory()
+        directory.unlink()
+        directory.mkdir(mode=0o700)
+        with self.assertRaisesRegex(SystemExit,"0750"):
+            d.check_network_directory(required=True)
+        directory.chmod(0o750)
+        d.check_network_directory(required=True)
+        self.assertEqual(old.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((temp / "pi-board-network").is_symlink())
+
     def test_sampler_report_directory_is_shared_without_web_capabilities(self):
         unit = (d.ROOT / "systemd/pi-board-network.service").read_text().splitlines()
         for line in ("DynamicUser=no", "User=" + d.SAMPLER, "Group=pi-board",
-                     "RuntimeDirectory=pi-board-network", "RuntimeDirectoryMode=0750",
+                     "RuntimeDirectory=pi-board-sampler", "RuntimeDirectoryMode=0750",
                      "RuntimeDirectoryPreserve=yes", "AmbientCapabilities=CAP_NET_ADMIN"):
             self.assertIn(line,unit)
         web = (d.ROOT / "systemd/pi-board.service").read_text()

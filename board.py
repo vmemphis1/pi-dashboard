@@ -17,7 +17,7 @@ import time
 
 LOOPBACK = "127.0.0.1"
 SIGNALS = Path("/var/lib/pi-board-signals/status.json")
-NETWORK = Path("/run/pi-board-network/status.json")
+NETWORK = Path("/run/pi-board-sampler/status.json")
 USB = Path("/var/lib/pi-board-usb/status.json")
 USB_MOUNT = Path("/mnt/pi-backup")
 SCHEDULE = Path("/var/lib/pi-board-backups")

@@ -100,19 +100,22 @@ The isolated helper only executes fixed local read commands. It cannot receive
 HTTP requests, has no IP access and does not read the dashboard's configuration.
 The web service never receives that capability or access to sudo.
 
-If the old sampler started but both readings stayed unknown, run
-`bash update.sh` followed by `bash install.sh --network`. The previous
-combination of DynamicUser and RuntimeDirectoryPreserve placed the report
-[under /run/private](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#RuntimeDirectoryPreserve=).
-The dedicated account keeps the preserved report accessible to the dashboard
-group (0750 directory, 0640 file). The installer restarts only the network
-sampler and confirms the pi-board account can read a fresh report. It prints
-separate handshake and rule results without printing keys or raw rules.
-Do not open up permissions on /run/private or give the web service privileges.
+After upgrading an older network sampler, run `bash update.sh` followed by
+`bash install.sh --network`. This also applies if the installer reported
+a permission error reading `/run/pi-board-network/status.json`. The original
+[DynamicUser setup](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#RuntimeDirectoryPreserve=)
+could leave a private path behind. The sampler now uses a separate directory
+in /run, so the upgrade does not rely on migrating the old one. Leave the old
+path and /run/private alone. Temporary reports disappear at reboot.
+
+The installer checks the new directory owner, group and mode (0750), restarts
+the sampler and verifies a fresh report (0640) using the web service's user
+and group. It prints separate handshake and rule results without printing
+keys or raw rules. Do not give the dashboard additional privileges.
 
 About once per minute the helper checks `wg show mullvad latest-handshakes` and
 the loaded `inet pi_privacy` table. It saves only a sample time, handshake time
-and rule comparison under `/run/pi-board-network/`. No peer keys, firewall
+and rule comparison under `/run/pi-board-sampler/`. No peer keys, firewall
 listings, credentials or addresses are sent to the browser. Reports expire after
 three minutes. Check `systemctl is-active pi-board-network.timer` after setup.
 

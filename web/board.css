@@ -3,12 +3,11 @@
 body {max-width:1140px; margin:auto; padding:0 16px; background:var(--bg); color:var(--white); font:14px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums}
 svg {display:block; width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round}
 .symbols {position:absolute; width:0; height:0}
-header,.brand,.actions,.heading,.row,.tile-top,button,h2,footer {display:flex; align-items:center}
-header,.heading,.row,.tile-top,footer {justify-content:space-between}
-header {height:76px}
-.brand {font-weight:720; font-size:21px; letter-spacing:-.7px; gap:9px}
-.brand svg {color:var(--mint); width:29px; height:29px; stroke-width:2.6}
-.actions {gap:10px; font-size:12px; color:var(--muted)}
+.meta,.actions,.row,.tile-top,button,h2 {display:flex; align-items:center}
+.row,.tile-top {justify-content:space-between}
+main {padding:20px 0 28px}
+.meta {flex-wrap:wrap; column-gap:15px; color:var(--muted); font-size:12px}
+.actions {gap:10px}
 button {padding:0; border-radius:12px; width:40px; height:40px; justify-content:center; background:var(--panel); border:1px solid var(--edge); color:var(--white); cursor:pointer}
 button:disabled svg {animation:turn .65s linear infinite}
 @keyframes turn {to {transform:rotate(360deg)}}
@@ -16,9 +15,8 @@ button:disabled svg {animation:turn .65s linear infinite}
 .panel, .tile {background:var(--panel); border:1px solid var(--edge); border-radius:18px}
 .hero {overflow:hidden; background:linear-gradient(112deg,#19242a,#162328 65%,#143032); border-color:#2b4246}
 .intro {padding:22px 18px; background:url(/pi.svg) no-repeat right center; background-size:39% auto}
-.eyebrow {font-size:10px; color:var(--mint); font-weight:700; letter-spacing:1.6px; text-transform:uppercase}
-h1 {font-size:clamp(20px,5.5vw,34px); letter-spacing:-.04em; margin:4px 0; font-weight:650}
-#uptime, .secondary, footer,#count {color:var(--muted); font-size:12px}
+h1 {font-size:clamp(20px,5.5vw,34px); letter-spacing:-.04em; margin:0 0 4px; font-weight:650}
+.secondary {color:var(--muted); font-size:12px}
 #stats {display:grid; grid-template-columns:1fr 1fr; background:#162026dc; border-top:1px solid #2b3b43}
 .stat {padding:15px 18px; color:#b5c2ce; font-size:13px}
 .stat:nth-child(even) {border-left:1px solid var(--edge)}
@@ -59,21 +57,22 @@ h2 svg {color:var(--mint)}
 .row>div {overflow-wrap:anywhere; min-width:0}
 .row .status {flex-shrink:0}
 .row .secondary {margin-top:2px}
-footer {margin:22px 0 30px}
 #error {background:#362923; color:#ffd6aa; padding:12px 18px; border-radius:12px; margin:0 0 16px}
 @media (min-width:660px) {
   body {padding:0 30px}
-  header {height:92px}
-  .actions {font-size:13px; gap:16px}
-  .intro {padding:27px 28px; background-size:auto 100%}
-  .eyebrow {font-size:11px}
-  #uptime,#count {font-size:14px}
+  main {padding:28px 0 38px}
+  .meta {font-size:14px}
+  .actions {gap:12px}
+  #update {border-left:1px solid #42515a; padding-left:15px}
+  .intro {padding:27px 28px; background-size:min(40%,405px) auto}
   #stats,#apps {grid-template-columns:repeat(4,minmax(0,1fr))}
   .stat {padding:18px clamp(15px,2.1vw,28px)}
   .stat+.stat {border-left:1px solid var(--edge); border-top:0}
   .heading {margin:28px 0 15px}
   #apps,.lower {gap:15px}
-  .lower {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start}
+  .lower {grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch}
+  .lower .list,#network,#tasks {display:flex; flex-direction:column}
+  #network,#tasks,.lower .row {flex:1 0 auto}
 }
 @media (min-width:860px) {
   .tile {padding:21px; gap:16px}
@@ -85,6 +84,10 @@ footer {margin:22px 0 30px}
   .row {font-size:15px}
   h2 {font-size:20px}
   .lower {margin-top:26px}
+}
+@media (max-width:659px) {
+  .meta {flex-direction:column; align-items:flex-start; gap:8px}
+  .intro {padding:18px; background-size:36% auto}
 }
 @media (max-width:350px) {
   .tile {padding:11px}

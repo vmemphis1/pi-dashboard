@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-REPORT = Path("/run/pi-board-network/status.json")
+REPORT = Path("/run/pi-board-sampler/status.json")
 
 
 def read(*args):

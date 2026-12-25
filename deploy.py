@@ -8,6 +8,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -307,12 +308,33 @@ def ensure_sampler_account():
            "Existing sampler account does not match Pi Board. Inspect it before continuing.")
 
 
+def check_network_directory(*, required=False):
+    # Inspect only the directory entry in /run. Never follow or repair a
+    # symlink or take ownership of a directory belonging to someone else.
+    try:
+        info = board.NETWORK.parent.lstat()
+    except FileNotFoundError:
+        ensure(not required, "Network sampler did not create its runtime directory.")
+        return
+    ensure(stat.S_ISDIR(info.st_mode) and info.st_uid == pwd.getpwnam(SAMPLER).pw_uid
+           and info.st_gid == grp.getgrnam("pi-board").gr_gid,
+           "Unexpected network report directory type or ownership. Check " + str(board.NETWORK.parent))
+    if required:
+        ensure(stat.S_IMODE(info.st_mode) == 0o750,
+               f"Network directory mode is {stat.S_IMODE(info.st_mode):04o}, expected 0750.")
+
+
 def verify_network_report(started):
     # Read as the consuming account. A root read would hide directory permission bugs.
     try:
-        raw = admin("runuser", "-u", "pi-board", "--", "/usr/bin/head", "-c", "1025",
-                    board.NETWORK, capture=True)
+        raw = admin("runuser", "-u", "pi-board", "-g", "pi-board", "--",
+                    "/usr/bin/head", "-c", "1025", board.NETWORK, capture=True)
     except subprocess.CalledProcessError:
+        # Surface only permission metadata. Never print the report or raw VPN data.
+        try:
+            admin("stat", "-c", "Report: %F, mode %a, owner %U, group %G", board.NETWORK)
+        except subprocess.CalledProcessError:
+            pass
         raise SystemExit("The pi-board account cannot read the network report.") from None
     ensure(len(raw) <= 1024, "Unexpected network report size.")
     data = json.loads(raw)
@@ -351,7 +373,10 @@ def install_network():
         ensure(all(path.exists() for path in paths)
                and "ExecStart=/usr/bin/python3 -IB /opt/pi-board/network_check.py"
                in paths[1].read_text().splitlines(), "Existing helper files need manual review.")
+    ensure((APP / "board.py").read_bytes() == (ROOT / "board.py").read_bytes(),
+           "Run bash update.sh first so the dashboard reads the new network report path.")
     ensure_sampler_account()
+    check_network_directory()
     admin("install", "-m", "0644", ROOT / "network_check.py", paths[0])
     for name in names:
         admin("install", "-m", "0644", ROOT / "systemd" / name, UNIT.parent / name)
@@ -360,6 +385,7 @@ def install_network():
     admin("systemctl", "enable", "--now", names[1])
     started = int(time.time())
     admin("systemctl", "restart", names[0])
+    check_network_directory(required=True)
     verify_network_report(started)
     print("Allow one dashboard update interval for the report.")
 
