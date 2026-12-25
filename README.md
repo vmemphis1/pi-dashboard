@@ -92,12 +92,23 @@ helper, see step 4. No ETF database or Telegram logs are read.
 
 #### WireGuard and Pi Privacy
 
-The network option installs a separate systemd timer and short-lived, non-root
-system account with **CAP_NET_ADMIN**. This capability is powerful. Review
+The network option installs a separate systemd timer and a dedicated non-login
+account named `pi-board-sampler`. Only the short-lived service runs with
+**CAP_NET_ADMIN**. This capability is powerful. Review
 `network_check.py` and `systemd/pi-board-network.service` before accepting.
 The isolated helper only executes fixed local read commands. It cannot receive
 HTTP requests, has no IP access and does not read the dashboard's configuration.
 The web service never receives that capability or access to sudo.
+
+If the old sampler started but both readings stayed unknown, run
+`bash update.sh` followed by `bash install.sh --network`. The previous
+combination of DynamicUser and RuntimeDirectoryPreserve placed the report
+[under /run/private](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#RuntimeDirectoryPreserve=).
+The dedicated account keeps the preserved report accessible to the dashboard
+group (0750 directory, 0640 file). The installer restarts only the network
+sampler and confirms the pi-board account can read a fresh report. It prints
+separate handshake and rule results without printing keys or raw rules.
+Do not open up permissions on /run/private or give the web service privileges.
 
 About once per minute the helper checks `wg show mullvad latest-handshakes` and
 the loaded `inet pi_privacy` table. It saves only a sample time, handshake time
@@ -416,6 +427,8 @@ sudo systemctl stop pi-board-network.service
 sudo rm /etc/systemd/system/pi-board-network.service /etc/systemd/system/pi-board-network.timer
 sudo rm /opt/pi-board/network_check.py
 sudo systemctl daemon-reload
+# Only if created by the updated network installer
+sudo userdel pi-board-sampler
 ```
 
 The temporary network report expires and vanishes at reboot. For USB monitoring,

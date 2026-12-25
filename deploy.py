@@ -23,6 +23,7 @@ CONFIG = Path("/etc/pi-board/config.json")
 UNIT = Path("/etc/systemd/system/pi-board.service")
 OWNER_UNITS = Path.home() / ".config/systemd/user"
 HELPERS = ("pi-board-signals.service", "pi-board-signals.timer")
+SAMPLER = "pi-board-sampler"
 MARKER = Path.home() / ".config/ledgerhome/backup.last"
 PROGRAM = ("board.py", "check_serve.py", "web/board.js", "web/board.css",
            "web/index.html", "web/pi.svg")
@@ -288,6 +289,45 @@ def offer_serve(c):
     print("Check from an allowed phone and confirm a denied client cannot connect.")
 
 
+def ensure_sampler_account():
+    """Keep the privileged oneshot separate from the unprivileged HTTP user."""
+    description = "Pi Board network sampler"
+    group = grp.getgrnam("pi-board")
+    try:
+        user = pwd.getpwnam(SAMPLER)
+    except KeyError:
+        admin("useradd", "--system", "--gid", "pi-board", "--no-create-home",
+              "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
+              "--comment", description, SAMPLER)
+        user = pwd.getpwnam(SAMPLER)
+    ensure(user.pw_uid > 0 and user.pw_uid != pwd.getpwnam("pi-board").pw_uid
+           and user.pw_gid == group.gr_gid and user.pw_gecos == description
+           and user.pw_dir == "/nonexistent" and user.pw_shell == "/usr/sbin/nologin"
+           and set(os.getgrouplist(SAMPLER, group.gr_gid)) == {group.gr_gid},
+           "Existing sampler account does not match Pi Board. Inspect it before continuing.")
+
+
+def verify_network_report(started):
+    # Read as the consuming account. A root read would hide directory permission bugs.
+    try:
+        raw = admin("runuser", "-u", "pi-board", "--", "/usr/bin/head", "-c", "1025",
+                    board.NETWORK, capture=True)
+    except subprocess.CalledProcessError:
+        raise SystemExit("The pi-board account cannot read the network report.") from None
+    ensure(len(raw) <= 1024, "Unexpected network report size.")
+    data = json.loads(raw)
+    now = int(time.time())
+    ensure(isinstance(data, dict) and board.timestamp(data.get("time"), now)
+           and data["time"] >= started and now - data["time"] <= 180,
+           "No fresh network report. Check systemctl status pi-board-network.service.")
+    stamp = data.get("handshake")
+    handshake = ("available" if board.timestamp(stamp, now) else
+                 "none since startup" if type(stamp) is int and stamp == 0 else "unavailable")
+    rules = {"matched":"match", "mismatch":"differ"}.get(data.get("rules"), "unverified")
+    print("Dashboard account read a fresh report.")
+    print(f"WireGuard handshake {handshake}. Firewall rules {rules}.")
+
+
 def install_network():
     config = load_config(CONFIG)
     ensure(config["vpn"]["interface"] == "mullvad"
@@ -297,6 +337,7 @@ def install_network():
            and APP.stat().st_uid == 0 and not APP.stat().st_mode & 0o022,
            "Check that the dashboard has been installed in a root-owned directory first.")
     print("The optional system timer reads wg handshake time and nftables rules once a minute.")
+    print("Setup creates a separate pi-board-sampler system account with no login.")
     print("Only its isolated helper gets CAP_NET_ADMIN. The dashboard keeps zero capabilities.")
     if not ask("Install or refresh the separate network sampler?"):
         return
@@ -310,14 +351,17 @@ def install_network():
         ensure(all(path.exists() for path in paths)
                and "ExecStart=/usr/bin/python3 -IB /opt/pi-board/network_check.py"
                in paths[1].read_text().splitlines(), "Existing helper files need manual review.")
+    ensure_sampler_account()
     admin("install", "-m", "0644", ROOT / "network_check.py", paths[0])
     for name in names:
         admin("install", "-m", "0644", ROOT / "systemd" / name, UNIT.parent / name)
     admin("systemd-analyze", "verify", *paths[1:])
     admin("systemctl", "daemon-reload")
     admin("systemctl", "enable", "--now", names[1])
-    admin("systemctl", "start", names[0])
-    print("Sampler started. Allow one dashboard update interval for the report.")
+    started = int(time.time())
+    admin("systemctl", "restart", names[0])
+    verify_network_report(started)
+    print("Allow one dashboard update interval for the report.")
 
 
 def main():

@@ -4,8 +4,10 @@ Description=Report local WireGuard handshake time and Pi Privacy rule match
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -IB /opt/pi-board/network_check.py
-DynamicUser=yes
-User=pi-board-check
+# A preserved DynamicUser runtime directory is hidden under /run/private.
+# Keep the writer separate from the group that reads its status.
+DynamicUser=no
+User=pi-board-sampler
 Group=pi-board
 RuntimeDirectory=pi-board-network
 RuntimeDirectoryMode=0750

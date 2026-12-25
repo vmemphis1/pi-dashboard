@@ -80,6 +80,12 @@ class Monitoring(unittest.TestCase):
             data = json.loads(net.REPORT.read_text())
             self.assertEqual(set(data), {"rules","handshake","time"})
             self.assertEqual(data["rules"],"matched")
+            self.assertEqual(net.REPORT.stat().st_mode & 0o777, 0o640)
+            with patch.object(board, "NETWORK", net.REPORT):
+                result = board.network_report(self.c["vpn"], data["time"])
+                self.assertEqual(result["rules"], "matched")
+                self.assertEqual(result["handshake"], 500)
+                self.assertEqual(board.network_report(self.c["vpn"], data["time"] + 181), {})
 
     def test_job_completion(self):
         now = 1767700000

@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch, call
 
@@ -97,6 +98,51 @@ class Setup(TestCase):
                 self.check_listeners(rows)
         with self.assertRaisesRegex(SystemExit,"mapping"):
             self.check_listeners([local,("192.0.2.7",86)], "127.0.0.1:8081")
+
+    def test_network_sampler_account(self):
+        reader = SimpleNamespace(pw_uid=120)
+        writer = SimpleNamespace(pw_uid=121, pw_gid=119, pw_gecos="Pi Board network sampler",
+                                 pw_dir="/nonexistent", pw_shell="/usr/sbin/nologin")
+        with patch("deploy.grp.getgrnam",return_value=SimpleNamespace(gr_gid=119)), \
+                patch("deploy.os.getgrouplist",return_value=[119]), \
+                patch("deploy.pwd.getpwnam",side_effect=[KeyError(),writer,reader,writer,reader]), \
+                patch("deploy.admin") as admin:
+            d.ensure_sampler_account()
+            d.ensure_sampler_account()
+            admin.assert_called_once()
+            self.assertEqual(admin.call_args.args[0], "useradd")
+            self.assertEqual(admin.call_args.args[-1], d.SAMPLER)
+            self.assertIn("--system", admin.call_args.args)
+        writer.pw_shell = "/bin/bash"
+        with patch("deploy.grp.getgrnam",return_value=SimpleNamespace(gr_gid=119)), \
+                patch("deploy.pwd.getpwnam",side_effect=[writer,reader]), \
+                patch("deploy.admin") as admin, self.assertRaises(SystemExit):
+            d.ensure_sampler_account()
+        admin.assert_not_called()
+
+    def test_network_report_access(self):
+        with patch("deploy.time.time", return_value=1000), patch("deploy.admin") as admin:
+            admin.return_value = '{"time":995,"rules":"matched","handshake":970}'
+            d.verify_network_report(990)
+            admin.assert_called_once_with("runuser","-u","pi-board","--","/usr/bin/head",
+                                          "-c","1025",d.board.NETWORK,capture=True)
+            for stamp in (800,989,1001):
+                admin.return_value = json.dumps({"time":stamp})
+                with self.assertRaises(SystemExit):
+                    d.verify_network_report(990)
+            admin.side_effect = subprocess.CalledProcessError(1,"runuser")
+            with self.assertRaisesRegex(SystemExit,"cannot read"):
+                d.verify_network_report(990)
+
+    def test_sampler_report_directory_is_shared_without_web_capabilities(self):
+        unit = (d.ROOT / "systemd/pi-board-network.service").read_text().splitlines()
+        for line in ("DynamicUser=no", "User=" + d.SAMPLER, "Group=pi-board",
+                     "RuntimeDirectory=pi-board-network", "RuntimeDirectoryMode=0750",
+                     "RuntimeDirectoryPreserve=yes", "AmbientCapabilities=CAP_NET_ADMIN"):
+            self.assertIn(line,unit)
+        web = (d.ROOT / "systemd/pi-board.service").read_text()
+        self.assertNotIn("CAP_NET_ADMIN", web)
+        self.assertIn("User=pi-board\n", web)
 
     def test_simulated_install_and_rollback(self):
         temp = Path(self.enter(tempfile.TemporaryDirectory()))
