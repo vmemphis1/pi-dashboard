@@ -290,35 +290,36 @@ def offer_serve(c):
     print("Check from an allowed phone and confirm a denied client cannot connect.")
 
 
-def ensure_sampler_account():
-    """Keep the privileged oneshot separate from the unprivileged HTTP user."""
-    description = "Pi Board network sampler"
+def ensure_sampler_account(account=SAMPLER, description="Pi Board network sampler"):
+    """Each optional helper runs under its own non-login identity."""
     group = grp.getgrnam("pi-board")
     try:
-        user = pwd.getpwnam(SAMPLER)
+        user = pwd.getpwnam(account)
     except KeyError:
         admin("useradd", "--system", "--gid", "pi-board", "--no-create-home",
               "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin",
-              "--comment", description, SAMPLER)
-        user = pwd.getpwnam(SAMPLER)
+              "--comment", description, account)
+        user = pwd.getpwnam(account)
     ensure(user.pw_uid > 0 and user.pw_uid != pwd.getpwnam("pi-board").pw_uid
            and user.pw_gid == group.gr_gid and user.pw_gecos == description
            and user.pw_dir == "/nonexistent" and user.pw_shell == "/usr/sbin/nologin"
-           and set(os.getgrouplist(SAMPLER, group.gr_gid)) == {group.gr_gid},
+           and set(os.getgrouplist(account, group.gr_gid)) == {group.gr_gid},
            "Existing sampler account does not match Pi Board. Inspect it before continuing.")
 
 
-def check_network_directory(*, required=False):
+def check_network_directory(*, required=False, account=SAMPLER, report=None):
+    if report is None:
+        report = board.NETWORK
     # Inspect only the directory entry in /run. Never follow or repair a
     # symlink or take ownership of a directory belonging to someone else.
     try:
-        info = board.NETWORK.parent.lstat()
+        info = report.parent.lstat()
     except FileNotFoundError:
         ensure(not required, "Network sampler did not create its runtime directory.")
         return
-    ensure(stat.S_ISDIR(info.st_mode) and info.st_uid == pwd.getpwnam(SAMPLER).pw_uid
+    ensure(stat.S_ISDIR(info.st_mode) and info.st_uid == pwd.getpwnam(account).pw_uid
            and info.st_gid == grp.getgrnam("pi-board").gr_gid,
-           "Unexpected network report directory type or ownership. Check " + str(board.NETWORK.parent))
+           "Unexpected network report directory type or ownership. Check " + str(report.parent))
     if required:
         ensure(stat.S_IMODE(info.st_mode) == 0o750,
                f"Network directory mode is {stat.S_IMODE(info.st_mode):04o}, expected 0750.")
@@ -350,38 +351,56 @@ def verify_network_report(started):
     print(f"WireGuard handshake {handshake}. Firewall rules {rules}.")
 
 
-def install_network():
+def install_network(*, exit_only=False):
     config = load_config(CONFIG)
     ensure(config["vpn"]["interface"] == "mullvad"
-           and config["vpn"]["kill_switch"] == "pi-privacy-killswitch.service",
-           "The network sampler currently supports the Pi Privacy Mullvad profile only.")
+           and (exit_only or config["vpn"]["kill_switch"] == "pi-privacy-killswitch.service"),
+           "The selected check requires the Mullvad profile.")
     ensure(UNIT.is_file() and APP.is_dir() and not APP.is_symlink()
            and APP.stat().st_uid == 0 and not APP.stat().st_mode & 0o022,
            "Check that the dashboard has been installed in a root-owned directory first.")
-    print("The optional system timer reads wg handshake time and nftables rules once a minute.")
-    print("Setup creates a separate pi-board-sampler system account with no login.")
-    print("Only its isolated helper gets CAP_NET_ADMIN. The dashboard keeps zero capabilities.")
-    if not ask("Install or refresh the separate network sampler?"):
-        return
-    names = ("pi-board-network.service", "pi-board-network.timer")
-    paths = [APP / "network_check.py", *(UNIT.parent / n for n in names)]
+    if exit_only:
+        kind, account, report = "exit", "pi-board-exit", board.EXIT
+        print("The separate pi-board-exit account checks the Pi's IPv4 exit every 15 minutes.")
+        print("A direct HTTPS request to ipv4.am.i.mullvad.net/json reveals the source IP")
+        print("to Mullvad, possibly your ISP address if the VPN is bypassed.")
+        print("Only the time and result are kept in /run. This does not test other devices.")
+        if not ask("Enable or refresh this external Mullvad check?"):
+            return
+    else:
+        kind, account, report = "network", SAMPLER, board.NETWORK
+        print("The optional system timer reads wg handshake time and nftables rules once a minute.")
+        print("Setup creates a separate pi-board-sampler system account with no login.")
+        print("Only its isolated helper gets CAP_NET_ADMIN. The dashboard keeps zero capabilities.")
+        if not ask("Install or refresh the separate network sampler?"):
+            return
+    script = kind + "_check.py"
+    names = (f"pi-board-{kind}.service", f"pi-board-{kind}.timer")
+    paths = [APP / script, *(UNIT.parent / n for n in names)]
     for path in paths:
         if os.path.lexists(path):
             ensure(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0,
                    "Unexpected network helper path. Inspect the installation first.")
     if any(path.exists() for path in paths):
         ensure(all(path.exists() for path in paths)
-               and "ExecStart=/usr/bin/python3 -IB /opt/pi-board/network_check.py"
+               and f"ExecStart=/usr/bin/python3 -IB /opt/pi-board/{script}"
                in paths[1].read_text().splitlines(), "Existing helper files need manual review.")
     ensure((APP / "board.py").read_bytes() == (ROOT / "board.py").read_bytes(),
            "Run bash update.sh first so the dashboard reads the new network report path.")
-    ensure_sampler_account()
-    check_network_directory()
-    admin("install", "-m", "0644", ROOT / "network_check.py", paths[0])
+    ensure_sampler_account(account, f"Pi Board {kind} sampler")
+    check_network_directory(account=account, report=report)
+    admin("install", "-m", "0644", ROOT / script, paths[0])
     for name in names:
         admin("install", "-m", "0644", ROOT / "systemd" / name, UNIT.parent / name)
     admin("systemd-analyze", "verify", *paths[1:])
     admin("systemctl", "daemon-reload")
+    if exit_only:
+        # Only the timer starts the first request. Starting both would double-poll.
+        admin("systemctl", "enable", names[1])
+        admin("systemctl", "restart", names[1])
+        admin("systemctl", "is-active", "--quiet", names[1])
+        print("Mullvad timer active. Allow a minute for the first Pi IPv4 result.")
+        return
     admin("systemctl", "enable", "--now", names[1])
     started = int(time.time())
     admin("systemctl", "restart", names[0])
@@ -394,6 +413,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--network", action="store_true", help="enable separate network checks")
+    mode.add_argument("--mullvad-exit", action="store_true", help="opt in to external Pi IPv4 verification")
     mode.add_argument("--upgrade", action="store_true")
     mode.add_argument("--serve", action="store_true", help="offer private Serve for an existing install")
     mode.add_argument("--check", action="store_true", help="test package without installing")
@@ -408,8 +428,8 @@ def main():
         return
     for name in ("sudo", "systemctl", "ss", "systemd-analyze"):
         ensure(shutil.which(name), f"Missing {name}. See README.md.")
-    if args.network:
-        return install_network()
+    if args.network or args.mullvad_exit:
+        return install_network(exit_only=args.mullvad_exit)
     if args.upgrade:
         return upgrade()
     if args.serve:

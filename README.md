@@ -2,7 +2,9 @@
 
 One private bookmark for a Raspberry Pi 400. Python 3.9+ on 64-bit Raspberry Pi OS,
 systemd, vanilla HTML/CSS/JS and a small original SVG. No packages to install with
-pip or npm. No databases, telemetry, CDN, provider requests or web controls.
+pip or npm. No databases, telemetry, CDN or web controls.
+Checks are local by default. Only the optional [Mullvad exit check](#optional-mullvad-exit-check)
+contacts an external verification provider.
 Optional [scheduled USB backups](BACKUPS.md) run in a separate system service.
 This project is independent of the linked applications.
 
@@ -131,6 +133,56 @@ three minutes. Check `systemctl is-active pi-board-network.timer` after setup.
 
 After an update that changes the optional network helper, run
 `bash install.sh --network` again to review and refresh it separately.
+
+#### Optional Mullvad exit check
+
+To verify the Pi's own public IPv4 route on an existing Mullvad installation,
+run these as the normal Pi owner. Read the prompt and confirm only if you
+want the external check. Updating the dashboard or installing `--network`
+alone never enables this timer.
+
+```bash
+cd ~/pi-dashboard
+bash update.sh && bash install.sh --mullvad-exit
+```
+
+The timer starts a separate, unprivileged `pi-board-exit` oneshot after about
+five seconds and every 15 minutes thereafter (normally 96 requests per day).
+Reinstalling the timer starts a new cycle. Refreshing the page only reads
+cached results. The checker uses the system trust store and a direct HTTPS
+GET to `https://ipv4.am.i.mullvad.net/json` via normal IPv4 routing, with no
+proxies, forced tunnel, redirects or retries. **Mullvad sees the request's
+source IP, which could be your ISP address if the VPN is bypassed.** No
+credentials or application data are sent. The response is limited to 4 KiB.
+Only a timestamp and result go to `/run/pi-board-exit/status.json` in RAM.
+The service has no capabilities, a 12-second start timeout and a 64 MiB
+memory limit. The dashboard and firewall sampler keep their network restrictions.
+
+Allow about a minute for the first dashboard update. Look at **Mullvad**
+in Network. The Pi IPv4 time is the check time in your browser's timezone.
+
+- **Verified** means Mullvad identified the sampled request as a Mullvad exit.
+- **Not using Mullvad** means the provider explicitly returned false.
+- **Unable to verify** covers missing or invalid replies, TLS errors, timeouts,
+  failed checks and results older than 20 minutes. An unavailable interface
+  or failed WireGuard service also prevents a green result.
+
+A sample says nothing about other devices, IPv6, DNS leaks or behavior during
+a VPN outage. Use [Mullvad's browser check](https://mullvad.net/check) on
+each client with the Pi selected as its exit node. The handshake and firewall
+checks remain independent.
+
+Check the timer or turn off external checks at any time with the commands
+below. Stopping the timer restores the local interface badge on the next
+dashboard update. To refresh the checker after a code update, rerun the
+opt-in command above.
+
+```bash
+systemctl is-active pi-board-exit.timer
+# Only to turn it off
+sudo systemctl disable --now pi-board-exit.timer
+sudo systemctl stop pi-board-exit.service
+```
 
 #### Restic on removable storage
 
@@ -379,7 +431,7 @@ next planned reboot. Never post real hostnames, status reports or secrets.
 | Apps | Online requires active unit and accepted local TCP connection. Reachable means TCP alone. Inactive, failed, starting, stopping, unknown and unreachable stay distinct. Unreachable takes precedence when TCP refuses or times out. Hover for both checks. A local listener cannot prove an app, its data or its Serve path works. |
 | Host | Available root storage as a share of total, RAM used from MemAvailable, one-minute load, uptime and thermal zone 0. Missing readings show dashes. |
 | Tailscale | Local `tailscale status --json --peers=false` must report Running and Self.Online for Online. No peer list, IP, node name or raw output is served. Missing permissions or unsupported output can leave this Unknown. |
-| Mullvad and kill switch | The UP flag and systemd units are independent observations. Optional network checks compare the latest handshake and loaded Pi Privacy rules. **Exit routing and effective leak protection remain unverified.** |
+| Mullvad and kill switch | The UP flag and systemd units are independent observations. Optional network checks compare the latest handshake and loaded Pi Privacy rules. Only the opt-in exit check samples the Pi’s public IPv4 route. Client routing and effective leak protection remain unverified. |
 | ETF | Scheduled means the timer is active. A successful run requires a real, past service exit time, normal exit code 0 and systemd success. The owner helper remembers the last success across failures, the system-scope version only in memory. Missing history stays unknown. Next run is the calendar timer estimate. Neither proves Telegram delivery. |
 | Backup | LedgerHome marker and USB snapshot dates are separate. The USB post-success hook records reported completion only. Overdue means the configured age threshold has been reached. No timestamp is inferred from uptime or a timer. |
 
@@ -421,6 +473,19 @@ Inspect `sudo tailscale serve status`. Only if the mapping still belongs to this
 installation and points to its exact backend, remove that one mapping with
 `sudo tailscale serve --tcp=8090 off` (substitute the chosen port). Verify the
 remaining list. If it was never added or has changed, skip that command.
+
+If installed, remove the optional IPv4 checker before deleting the service group.
+Leave the VPN itself untouched.
+
+```bash
+sudo systemctl disable --now pi-board-exit.timer
+sudo systemctl stop pi-board-exit.service
+sudo rm /etc/systemd/system/pi-board-exit.service /etc/systemd/system/pi-board-exit.timer
+sudo rm /opt/pi-board/exit_check.py
+sudo systemctl daemon-reload
+# Only for the dedicated account created by this installer
+sudo userdel pi-board-exit
+```
 
 If installed, remove the optional network sampler **before** deleting the service group.
 

@@ -99,9 +99,19 @@ function network(n = {}) {
     n.handshakeState === "never" ? "No handshake since startup" : "No current reading";
   const ruleState = n.rules === "matched" ? badge("", "Rules match", "good") :
     n.rules === "mismatch" ? badge("", "Check rules", "bad") : badge("unknown","Unverified");
+  let detail = n.wireguard === "failed" ? "WireGuard service failed" : null;
+  let vpn = badge(n.interface || "unknown");
+  if (n.exit) {
+    const checked = n.exitTime ? new Date(n.exitTime*1000).toLocaleTimeString(
+      undefined,{hour:"2-digit",minute:"2-digit"}) : null;
+    detail = ["Pi IPv4", checked, detail || (n.interface === "down" ? "Interface down" : null)]
+      .filter(Boolean).join(" · ");
+    vpn = n.exit === "verified" ? badge("", "Verified", "good") :
+      n.exit === "outside" ? badge("", "Not using Mullvad", "bad") : badge("unknown","Unable to verify");
+  }
   byId("network").replaceChildren(
     row("Tailscale", null, badge(n.mesh || "unknown")),
-    row("Mullvad", n.wireguard === "failed" ? "WireGuard service failed" : null, badge(n.interface || "unknown")),
+    row("Mullvad", detail, vpn),
     row("Last handshake", handshake, recent ? badge("", "Under 5 min", "good") :
       n.handshakeState === "stale" ? badge("", "5 min or more", "warn") :
       n.handshakeState === "never" ? badge("", "None", "warn") : badge("unknown")),

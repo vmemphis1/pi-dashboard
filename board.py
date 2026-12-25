@@ -17,6 +17,7 @@ import time
 
 LOOPBACK = "127.0.0.1"
 SIGNALS = Path("/var/lib/pi-board-signals/status.json")
+EXIT = Path("/run/pi-board-exit/status.json")
 NETWORK = Path("/run/pi-board-sampler/status.json")
 USB = Path("/var/lib/pi-board-usb/status.json")
 USB_MOUNT = Path("/mnt/pi-backup")
@@ -263,12 +264,27 @@ def read_report(source):
         return {}
 
 
-def signals(now, source=SIGNALS):
+def signals(now, source=SIGNALS, max_age=180):
     data = read_report(source)
-    if (timestamp(data.get("time"), now) and now - data["time"] <= 180
+    if (timestamp(data.get("time"), now) and now - data["time"] <= max_age
             and now - data["time"] <= time.clock_gettime(time.CLOCK_BOOTTIME)):
         return data
     return {}
+
+
+def exit_report(statuses, now, network):
+    timer = statuses.get("pi-board-exit.timer")
+    if timer in (None, "inactive"):
+        return {}
+    if timer != "active" or statuses.get("pi-board-exit.service") not in ("inactive", "starting"):
+        return {"exit": "unknown"}
+    sample = signals(now, EXIT, max_age=1200)
+    result = sample.get("result")
+    if result not in ("verified", "outside", "unknown"):
+        return {"exit": "unknown"}
+    if result == "verified" and (network["interface"] != "up" or network["wireguard"] == "failed"):
+        return {"exit": "unknown"}
+    return {"exit": result, "exitTime": sample["time"]}
 
 
 def network_report(v, now):
@@ -382,6 +398,8 @@ def snapshot(c):
     if j["scope"] == "system":
         names.update((j["unit"], j["timer"]))
     names.update(f"pi-board-restic@{a}.{kind}" for a in ACTIONS for kind in ("timer", "service"))
+    if v["interface"] == "mullvad":
+        names.update(("pi-board-exit.timer", "pi-board-exit.service"))
     upcoming = {}
     statuses = units(names, upcoming=upcoming)
     apps = [application(app, statuses) for app in c["apps"]]
@@ -390,6 +408,7 @@ def snapshot(c):
                "kill": statuses.get(v["kill_switch"], "unknown")}
     now = int(time.time())
     network.update(network_report(v, now))
+    network.update(exit_report(statuses, now, network))
     data = signals(now) if b["marker"] == "user" or j["scope"] == "user" else {}
     job = {"name": j["name"], **job_states(j, statuses if j["scope"] == "system" else {})}
     if j["scope"] == "user" and data.get("units") == [j["unit"], j["timer"]]:

@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify the Pi's Mullvad IPv4 exit every 15 minutes
+
+[Timer]
+OnActiveSec=5s
+OnUnitActiveSec=15min
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target
