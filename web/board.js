@@ -1,0 +1,179 @@
+"use strict";
+const byId = id => document.getElementById(id);
+const make = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS(svg.namespaceURI, "use");
+  use.setAttribute("href", "#" + name);
+  svg.setAttribute("aria-hidden", "true");
+  svg.append(use);
+  return svg;
+}
+const labels = {
+  healthy: "Online", reachable: "Reachable", unknown: "Unknown", inactive: "Inactive",
+  active: "Active", failed: "Failed", unreachable: "Unreachable", unconfigured: "Not set",
+  recent: "Recent", stale: "Stale", online: "Online", offline: "Offline", starting: "Starting",
+  stopping: "Stopping", up: "Interface up", down: "Interface down", disabled: "Off"
+};
+function badge(key, label, tone) {
+  const colour = ["healthy","reachable","active","online"].includes(key) ? "good" :
+    ["unreachable","down","offline","failed"].includes(key) ? "bad" :
+    ["stale","starting","stopping","inactive"].includes(key) ? "warn" : "";
+  return make("span", "status " + (tone ?? colour), label || labels[key]);
+}
+const gib = n => (n / (1024 ** 3)).toFixed(1);
+const duration = s => s >= 86400 ? Math.floor(s/86400)+"d "+Math.floor(s/3600)%24+"h" :
+  s >= 3600 ? Math.floor(s/3600)+"h "+Math.floor(s/60)%60+"m" :
+  s >= 60 ? Math.floor(s/60)+"m" : "<1m";
+
+function metrics(m = {}) {
+  byId("uptime").textContent = m.uptime == null ? "Uptime unknown" : "Up for " + duration(m.uptime);
+  function stat(label, value, unit, detail, percent) {
+    const node = make("div", "stat", label);
+    const big = make("div", "value", value ?? "—");
+    if (value != null && unit) big.append(make("small", "", unit));
+    node.append(big, make("div","secondary", detail || "Unavailable"));
+    if (percent != null) {
+      const bar = make("progress");
+      bar.max = 100;
+      bar.value = percent;
+      bar.setAttribute("aria-label", label);
+      node.append(bar);
+    }
+    return node;
+  }
+  function capacity(label, pair) {
+    if (!pair) return stat(label);
+    const [amount, total] = pair;
+    const percent = 100 * amount / total;
+    return stat(label, percent.toFixed(1), "%", gib(amount)+" of "+gib(total)+" GiB", percent);
+  }
+  byId("stats").replaceChildren(
+    capacity("Storage free", m.disk), capacity("RAM used", m.ram),
+    stat("CPU temperature", m.temperature?.toFixed(1), " °C", m.temperature != null && "Thermal zone 0"),
+    stat("System load", m.load?.toFixed(2), "", m.load != null && "1 minute average")
+  );
+}
+
+function applications(apps, available) {
+  const reachable = apps.filter(a => a.probe === "reachable").length;
+  const checked = apps.filter(a => ["reachable","unreachable"].includes(a.probe)).length;
+  byId("count").textContent = available && checked ? reachable+" of "+checked+" reachable" : "";
+  const focused = [...byId("apps").children].indexOf(document.activeElement);
+  byId("apps").replaceChildren(...apps.map(app => {
+    const tile = make("a", "tile");
+    const link = new URL(location.origin);
+    link.port = app.port;
+    link.pathname = app.path;
+    tile.href = link.href;
+    const top = make("div","tile-top");
+    const box = make("span","icon "+app.icon);
+    box.append(icon(app.icon));
+    top.append(box, icon("arrow"));
+    const state = available ? app.status : "unknown";
+    if (available) tile.title = "Local TCP · "+labels[app.probe]+" / Service · "+labels[app.service];
+    tile.append(top, make("span","app-title",app.name), badge(state));
+    return tile;
+  }));
+  if (focused >= 0) byId("apps").children[focused]?.focus({preventScroll:true});
+}
+
+function row(label, detail, status) {
+  const node = make("div","row");
+  const body = make("div","",label);
+  if (detail) body.append(make("div","secondary",detail));
+  node.append(body,status);
+  return node;
+}
+function network(n = {}) {
+  const mesh = n.mesh || "unknown";
+  const wire = n.wireguard || "unknown";
+  const kill = n.kill || "unknown";
+  const vpn = n.interface || "unknown";
+  byId("network").replaceChildren(
+    row("Tailscale", "Local node status", badge(mesh)),
+    row("Mullvad", "WireGuard unit "+labels[wire].toLowerCase()+" · Exit unverified", badge(vpn)),
+    row("Kill switch", "Firewall rules unverified", badge(kill, kill === "active" ? "Unit active" : null,
+      kill === "active" ? "" : undefined))
+  );
+}
+function tasks(job = {}, backup = {}) {
+  const ts = backup.timestamp;
+  const date = ts ? new Date(ts*1000).toLocaleString(undefined, {dateStyle:"medium",timeStyle:"short"}) : "";
+  const detail = date ? date+" · Marker only" :
+    backup.state === "unconfigured" ? "No marker configured" : "No reliable timestamp";
+  const service = job.unit || "unknown";
+  byId("tasks").replaceChildren(
+    row(job.name || "Monitor", "Oneshot "+labels[service].toLowerCase(),
+      service === "failed" ? badge("failed","Run failed") :
+      badge(job.timer || "unknown", job.timer === "active" ? "Scheduled" : null)),
+    row("Backup timer", "System schedule", badge(backup.timer || "unknown")),
+    row("Last backup", detail, badge(backup.state || "unknown"))
+  );
+}
+
+let timer, expiry, previous, deadline = 0;
+function unavailable(message) {
+  byId("error").hidden = false;
+  byId("error").textContent = message;
+  byId("update").textContent = "No current data";
+  byId("interval").textContent = "";
+  metrics();
+  applications(previous?.apps || [], false);
+  network();
+  tasks({name:previous?.job.name});
+  deadline = 0;
+}
+async function refresh() {
+  const button = byId("refresh");
+  if (button.disabled) return;
+  clearTimeout(timer);
+  button.disabled = true;
+  let delay = 10;
+  const controller = new AbortController();
+  const cancel = setTimeout(() => controller.abort(), 4500);
+  const start = Date.now();
+  try {
+    const response = await fetch("/api/status", {headers:{"X-Board":"1"}, signal:controller.signal});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (data.state === "starting") {
+      delay = 2;
+      unavailable("Waiting for the first system check…");
+    } else {
+      if (data.state !== "ready" || start + data.ttl*1000 <= Date.now()) throw Error();
+      previous = data;
+      byId("error").hidden = true;
+      byId("update").textContent = "Checked "+new Date(data.time*1000).toLocaleTimeString(
+        undefined,{hour:"2-digit", minute:"2-digit", second:"2-digit"});
+      byId("interval").textContent = "Checks every "+data.interval+"s";
+      metrics(data.metrics);
+      applications(data.apps, true);
+      network(data.network);
+      tasks(data.job,data.backup);
+      deadline = start + data.ttl*1000;
+      clearTimeout(expiry);
+      expiry = setTimeout(() => unavailable("Readings expired. Waiting for new checks…"), deadline-Date.now());
+      delay = Math.min(data.interval, Math.max(2, data.ttl-8));
+    }
+  } catch {
+    unavailable("Can’t get current readings. Retrying automatically…");
+  } finally {
+    clearTimeout(cancel);
+    timer = setTimeout(refresh, delay*1000);
+    setTimeout(() => { button.disabled = false; }, 450);
+  }
+}
+byId("refresh").addEventListener("click",refresh);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (deadline && deadline <= Date.now()) unavailable("Updating readings…");
+    refresh();
+  }
+});
+refresh();

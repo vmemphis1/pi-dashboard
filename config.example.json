@@ -1,0 +1,14 @@
+{
+  "port": 8090,
+  "hostname": "",
+  "interval": 30,
+  "apps": [
+    {"name": "LedgerHome", "icon": "wallet", "port": 5173, "unit": "ledgerhome.service", "probe": true},
+    {"name": "Australian Housing Terminal", "icon": "home", "port": 8050, "unit": "aus-housing-terminal.service", "probe": true},
+    {"name": "OpenBB Market Terminal", "icon": "chart", "port": 8700, "unit": "openbb-market-terminal.service", "probe": true},
+    {"name": "Pi-hole", "icon": "shield", "port": 8081, "path": "/admin/", "unit": "pihole-FTL.service", "probe": true}
+  ],
+  "vpn": {"interface": "mullvad", "unit": "wg-quick@mullvad.service", "kill_switch": "pi-privacy-killswitch.service"},
+  "job": {"name": "ETF monitor", "scope": "user", "timer": "etf-monitor.timer", "unit": "etf-monitor.service"},
+  "backup": {"timer": "ledgerhome-backup.timer", "marker": "", "stale_hours": 48}
+}

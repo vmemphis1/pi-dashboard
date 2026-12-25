@@ -1,0 +1,39 @@
+[Unit]
+Description=Pi Board local dashboard
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+User=pi-board
+Group=pi-board
+ExecStart=/usr/bin/python3 -IB /opt/pi-board/board.py --config /etc/pi-board/config.json
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+UMask=0077
+TasksMax=48
+MemoryMax=128M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

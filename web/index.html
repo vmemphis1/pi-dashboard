@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101419">
+  <title>Pi Board</title>
+  <link rel="stylesheet" href="/board.css">
+  <script defer src="/board.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="board" viewBox="0 0 32 32"><path d="m3 9 13-6 13 6-13 6zM3 16l13 6 13-6M3 23l13 6 13-6"/></symbol>
+  <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M20 10V7H5a2 2 0 0 1-.4-4L17 2v5M3 5v13q0 3 3 3h14v-5M21 11h-5a2.5 2.5 0 0 0 0 5h5z"/></symbol>
+  <symbol id="home" viewBox="0 0 24 24"><path d="m2 11 10-8 10 8M5 9v11h5v-6h4v6h5V9"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M5 8v2m0 8v3m-2-11h4v8H3zM12 3v2m0 8v3m-2-11h4v8h-4zM19 6v4m0 6v3m-2-9h4v6h-4z"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12h8"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></symbol>
+  <symbol id="mesh" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+</svg>
+<header>
+  <div class="brand"><svg><use href="#board"/></svg>Pi Board</div>
+  <div class="actions"><span id="update" role="status">Connecting…</span>
+    <button aria-label="Refresh cached status" title="Refresh cached status" id="refresh"><svg><use href="#refresh-icon"/></svg></button>
+  </div>
+</header>
+<main>
+  <div id="error" role="alert" hidden></div>
+  <section class="hero panel" aria-label="System">
+    <div class="intro">
+      <div class="eyebrow">System overview</div>
+      <h1>Raspberry Pi 400</h1>
+      <div id="uptime">Uptime unknown</div>
+    </div>
+    <div id="stats"></div>
+  </section>
+  <section class="applications">
+    <div class="heading"><h2>Applications</h2><span id="count"></span></div>
+    <div id="apps"></div>
+  </section>
+  <div class="lower">
+    <section class="panel list"><h2><svg><use href="#mesh"/></svg>Network</h2>
+      <div id="network"></div>
+    </section>
+    <section class="panel list"><h2><svg><use href="#clock"/></svg>Scheduled tasks</h2>
+      <div id="tasks"></div>
+    </section>
+  </div>
+  <footer>Local checks only <span id="interval"></span></footer>
+</main>
+<noscript>Enable JavaScript to see local status.</noscript>
+</body>
+</html>

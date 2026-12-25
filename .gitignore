@@ -1,0 +1,11 @@
+__pycache__/
+config.json
+*.local.json
+.venv/
+.env
+.env.*
+*.key
+*.pem
+*.log
+config*.json
+!config.example.json

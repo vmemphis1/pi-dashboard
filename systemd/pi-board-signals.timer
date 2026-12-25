@@ -1,0 +1,10 @@
+[Unit]
+Description=Update Pi Board owner signals
+
+[Timer]
+OnStartupSec=15s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,134 @@
+"""Simulated administration only. No sudo, systemd, Tailscale or real config."""
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+from unittest import TestCase
+from unittest.mock import patch, call
+
+import deploy as d
+
+
+class Setup(TestCase):
+    def setUp(self):
+        self.c = d.load_config(d.ROOT / "config.example.json")
+        self.c["hostname"] = "demo.example"
+        self.enter(redirect_stdout(StringIO()))
+        self.enter(redirect_stderr(StringIO()))
+
+    def enter(self, ctx):
+        result = ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+        return result
+
+    def test_discovery(self):
+        d.detect_backend(self.c["apps"][3], {"TCP":{"8081":{"TCPForward":"127.0.0.1:80"}}})
+        self.assertEqual(self.c["apps"][3]["local_port"], 80)
+        for target in ("example.org:80", "127.0.0.1:99999", "0.0.0.0:80"):
+            d.detect_backend(self.c["apps"][1], {"TCP":{"8050":{"TCPForward":target}}})
+            self.assertNotIn("local_port", self.c["apps"][1])
+
+    def test_refuse_existing_port(self):
+        with patch("deploy.listeners", return_value=["busy"]), patch("deploy.admin") as admin:
+            with self.assertRaises(SystemExit):
+                d.free_port(8090)
+            admin.assert_not_called()
+        with patch("deploy.listeners", return_value=[]), patch("deploy.admin",return_value='{"TCP":{"8090":{}}}'):
+            with self.assertRaises(SystemExit):
+                d.free_port(8090)
+
+    def test_decline_serve(self):
+        with patch("deploy.ask",return_value=False), patch("deploy.admin") as admin:
+            d.offer_serve(self.c)
+            admin.assert_not_called()
+
+    @patch("deploy.ask", return_value=True)
+    @patch("deploy.verify")
+    def test_scoped_serve_and_recheck(self, verify, ask):
+        current = '{"TCP":{"5173":{"TCPForward":"127.0.0.1:5173"}}}'
+        final = '{"TCP":{"8090":{"TCPForward":"127.0.0.1:8090"}}}'
+        with patch("deploy.admin", side_effect=[current,None,final]) as admin:
+            d.offer_serve(self.c)
+            check = call("tailscale","serve","status","--json",capture=True)
+            self.assertEqual(admin.call_args_list, [check,call("tailscale","serve","--bg",
+                             "--tcp=8090","tcp://127.0.0.1:8090"),check])
+        with patch("deploy.admin", return_value=final) as admin:
+            with self.assertRaises(SystemExit):
+                d.offer_serve(self.c)
+            self.assertEqual(admin.call_count,1)
+
+    def test_simulated_install_and_rollback(self):
+        temp = Path(self.enter(tempfile.TemporaryDirectory()))
+        app = temp / "opt/pi-board"
+        config = temp / "etc/pi-board/config.json"
+        unit = temp / "systemd/pi-board.service"
+        unit.parent.mkdir()
+        self.enter(patch.multiple(d, APP=app, CONFIG=config, UNIT=unit, OWNER_UNITS=temp / "user"))
+        self.enter(patch.object(d.board, "SIGNALS", temp / "signals/status.json"))
+        self.enter(patch.object(d, "MARKER", temp / "no-marker"))
+        self.enter(patch("deploy.shutil.which",return_value="stub"))
+        self.enter(patch("deploy.pwd.getpwnam", side_effect=KeyError))
+        self.enter(patch("deploy.grp.getgrnam", side_effect=KeyError))
+        self.enter(patch("deploy.board.command",side_effect=[
+            '{"Self":{"DNSName":"Demo.Example."}}', "not-found"]))
+        self.enter(patch("deploy.board.units",return_value={"etf-monitor.timer":"active"}))
+        self.enter(patch("deploy.board.probe",return_value="unknown"))
+        self.enter(patch("builtins.input",side_effect=["","y","y","n"]))
+        self.enter(patch("sys.argv",["deploy.py"]))
+        self.enter(patch("deploy.run",return_value=""))
+        self.addCleanup(os.chdir,os.getcwd())
+        calls = []
+
+        def simulate(*args, **kwargs):
+            calls.append(args)
+            if args[0] == "tailscale":
+                return "{}"
+            if args[0] == "install":
+                if "-d" in args:
+                    for path in args:
+                        if isinstance(path, Path):
+                            self.assertIn(temp,path.parents)
+                            path.mkdir(parents=True,exist_ok=True)
+                else:
+                    self.assertIn(temp,args[-1].parents)
+                    shutil.copyfile(args[-2],args[-1])
+
+        self.enter(patch("deploy.admin",side_effect=simulate))
+        with patch("deploy.verify") as verify:
+            d.main()
+            verify.assert_called_once_with(8090)
+        self.assertEqual(d.load_config(config), self.c)
+        self.assertTrue((temp / "user" / d.HELPERS[0]).is_file())
+        self.assertIn(("systemctl","enable","--now","pi-board.service"),calls)
+        self.assertTrue(all(args[2] == "status" for args in calls if args[0] == "tailscale"))
+
+        # Start the actual staged app with only ephemeral local probes.
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            self.c["port"] = listener.getsockname()[1]
+        self.c["apps"] = [{"name":"Test","port":80}]
+        self.c["job"]["scope"] = "system"
+        config.write_text(json.dumps(self.c))
+        proc = subprocess.Popen(["/usr/bin/python3","-IB",str(app / "board.py"),
+                                 "--config",str(config)])
+        try:
+            with patch("deploy.run",return_value=str(proc.pid)), patch("deploy.listeners",return_value=[
+                    f'LISTEN 0 16 127.0.0.1:{self.c["port"]} 0.0.0.0:* users:(("python3",pid={proc.pid},fd=3))']):
+                d.verify(self.c["port"])
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+        (app / "web/pi.svg").write_text("previous")
+        with patch("deploy.verify",side_effect=[SystemExit("unhealthy"),None]):
+            with self.assertRaises(SystemExit):
+                d.upgrade()
+        self.assertEqual((app / "web/pi.svg").read_text(),"previous")
+        with patch("deploy.verify"):
+            d.upgrade()
+        self.assertEqual((app / "web/pi.svg").read_bytes(),(d.ROOT / "web/pi.svg").read_bytes())
+        self.assertEqual(d.load_config(config), self.c)

@@ -1,0 +1,295 @@
+"""Interactive Pi Board setup. Never imported by the HTTP service."""
+import argparse
+import grp
+import http.client
+import json
+import os
+from pathlib import Path
+import pwd
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+import board
+import check_serve
+
+APP = Path("/opt/pi-board")
+CONFIG = Path("/etc/pi-board/config.json")
+UNIT = Path("/etc/systemd/system/pi-board.service")
+OWNER_UNITS = Path.home() / ".config/systemd/user"
+HELPERS = ("pi-board-signals.service", "pi-board-signals.timer")
+MARKER = Path.home() / ".config/ledgerhome/backup.last"
+PROGRAM = ("board.py", "check_serve.py", "web/board.js", "web/board.css",
+           "web/index.html", "web/pi.svg")
+
+
+def ensure(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def ask(message):
+    return input(message + " [y/N] ").strip().lower() in ("y", "yes")
+
+
+def run(*args, capture=False):
+    """Pass individual arguments only. Keep local Tailscale status out of logs."""
+    return subprocess.run(args, check=True, text=True, timeout=120,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def admin(*args, capture=False):
+    return run("sudo", "--", *args, capture=capture)
+
+
+def load_config(path):
+    return board.validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def serve_status(port):
+    raw = admin("tailscale", "serve", "status", "--json", capture=True)
+    ensure(check_serve.available(raw, port),
+           "Stop. Serve status is unclear or references this port. Choose another unused port.")
+    return json.loads(raw) or {}
+
+
+def listeners(port, owner=False):
+    if owner:
+        return admin("ss", "-H", "-ltnp", f"sport = :{port}", capture=True).splitlines()
+    return run("ss", "-H", "-ltn", f"sport = :{port}", capture=True).splitlines()
+
+
+def free_port(port):
+    ensure(not listeners(port), "Port in use. Rerun setup and choose another port.")
+    return serve_status(port)
+
+
+def detect_backend(app, mappings):
+    # Accept only numeric IPv4 loopback forwards on the known app ports.
+    entry = mappings.get("TCP") or {}
+    item = entry.get(str(app["port"])) if isinstance(entry, dict) else None
+    if isinstance(item, dict):
+        address, _, raw = str(item.get("TCPForward", "")).rpartition(":")
+        if address == board.LOOPBACK and raw.isdecimal() and 0 < int(raw) <= 65535:
+            app["local_port"] = int(raw)
+
+
+def discover(c, mappings):
+    names = {a["unit"] for a in c["apps"]} | {c["backup"]["timer"],
+            c["vpn"]["unit"], c["vpn"]["kill_switch"]}
+    status = board.units(names)
+    for app in c["apps"]:
+        detect_backend(app, mappings)
+        port = app.get("local_port", app["port"])
+        ensure(port != c["port"], "Choose a different dashboard port.")
+        print(f'{app["name"]} (:{app["port"]}) — {status.get(app["unit"], "unknown")}, '
+              f'local TCP :{port} {board.probe(port)}')
+    for unit in (c["backup"]["timer"], c["vpn"]["unit"], c["vpn"]["kill_switch"]):
+        print(unit, status.get(unit, "unknown"))
+    job = c["job"]
+    timer = job["timer"]
+    state = board.units({timer}, user=True).get(timer)
+    if state is None:
+        state = board.units({timer}).get(timer)
+        if state is not None:
+            job["scope"] = "system"
+    print(f'{job["name"]} ({job["scope"]} timer) — {state or "unknown"}')
+
+
+def configure():
+    c = load_config(ROOT / "config.example.json")
+    port = input("Dashboard TCP port [8090] ").strip() or "8090"
+    ensure(port.isascii() and port.isdecimal() and 1024 <= int(port) <= 65535,
+           "Choose a port from 1024 to 65535.")
+    c["port"] = int(port)
+    board.validate(c)
+    mappings = free_port(c["port"])
+    raw = board.command(["/usr/bin/tailscale", "status", "--json", "--peers=false"])
+    info = json.loads(raw or "{}")
+    name = (info.get("Self") or {}).get("DNSName") or ""
+    c["hostname"] = name.rstrip(".").lower() or input(
+        "Pi MagicDNS name (blank for local access only) ").strip().lower()
+    board.validate(c)
+    discover(c, mappings)
+    helper = (c["job"]["scope"] == "user" and
+              ask("Install the optional owner timer to read ETF unit states?"))
+    if board.marker_time(MARKER) is not None and ask(
+            "Use the owner timer to report LedgerHome backup.last modification time?"):
+        c["backup"]["marker"] = "user"
+        helper = True
+    return board.validate(c), helper
+
+
+def fresh_install(helper):
+    for getter in (pwd.getpwnam, grp.getgrnam):
+        try:
+            getter("pi-board")
+        except KeyError:
+            continue
+        raise SystemExit("The pi-board account or group exists. Check the installation first.")
+    paths = [APP, CONFIG.parent, UNIT, board.SIGNALS.parent]
+    if helper:
+        paths += [OWNER_UNITS / name for name in HELPERS]
+    ensure(not any(os.path.lexists(path) for path in paths),
+           "An installation path already exists. Check it before proceeding.")
+    state = board.command(["/usr/bin/systemctl", "show", "-p", "LoadState", "--value",
+                           UNIT.name], allow_partial=True)
+    ensure(state.strip() == "not-found", "A Pi Board system unit already exists.")
+
+
+def bootstrap(c, helper):
+    owner = pwd.getpwuid(os.getuid()).pw_name
+    admin("useradd", "--system", "--user-group", "--no-create-home",
+          "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", "pi-board")
+    admin("install", "-d", "-m", "0755", APP / "web", CONFIG.parent)
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "config.json"
+        source.write_text(json.dumps(c, indent=2) + "\n")
+        admin("install", "-o", owner, "-g", "pi-board", "-m", "0640", source, CONFIG)
+    if helper:
+        admin("install", "-d", "-o", owner, "-g", "pi-board", "-m", "2750", board.SIGNALS.parent)
+
+
+def install_files(source):
+    for path in PROGRAM:
+        admin("install", "-m", "0644", source / path, APP / path)
+    admin("install", "-m", "0644", source / "systemd" / UNIT.name, UNIT)
+    admin("systemd-analyze", "verify", UNIT)
+    admin("systemctl", "daemon-reload")
+
+
+def verify(port):
+    for _ in range(30):
+        conn = http.client.HTTPConnection(board.LOOPBACK, port, timeout=1)
+        try:
+            conn.request("GET", "/api/status", headers={"X-Board": "1"})
+            response = conn.getresponse()
+            if response.status == 200 and json.loads(response.read(65536)).get("state") == "ready":
+                break
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        finally:
+            conn.close()
+        time.sleep(.5)
+    else:
+        raise SystemExit("No ready dashboard sample. Check systemctl status pi-board.")
+    pid = run("systemctl", "show", "-p", "MainPID", "--value", UNIT.name, capture=True).strip()
+    lines = listeners(port, owner=True)
+    ensure(pid.isdecimal() and int(pid) > 0 and len(lines) == 1 and
+           f"127.0.0.1:{port}" in lines[0].split() and f"pid={pid}," in lines[0],
+           "Could not confirm the Pi Board loopback listener. Check systemctl and ss.")
+
+
+def upgrade():
+    c = load_config(CONFIG)
+    ensure(UNIT.is_file() and not UNIT.is_symlink() and not APP.is_symlink()
+           and not (APP / "web").is_symlink() and
+           "User=pi-board" in UNIT.read_text().splitlines() and
+           all((APP / f).is_file() and not (APP / f).is_symlink() for f in PROGRAM),
+           "Unrecognized installation. Check the manual upgrade instructions.")
+    if (all((ROOT / f).read_bytes() == (APP / f).read_bytes() for f in PROGRAM)
+            and UNIT.read_bytes() == (ROOT / "systemd" / UNIT.name).read_bytes()):
+        verify(c["port"])
+        print("Installed files are current. Dashboard is responding.")
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        old = Path(folder)
+        (old / "web").mkdir()
+        (old / "systemd").mkdir()
+        for f in PROGRAM:
+            shutil.copyfile(APP / f, old / f)
+        shutil.copyfile(UNIT, old / "systemd" / UNIT.name)
+        admin("systemctl", "stop", UNIT.name)
+        try:
+            install_files(ROOT)
+            admin("systemctl", "start", UNIT.name)
+            verify(c["port"])
+        except (Exception, SystemExit, KeyboardInterrupt):
+            print("Update failed. Restoring previous program files and unit.", file=sys.stderr)
+            admin("systemctl", "stop", UNIT.name)
+            install_files(old)
+            admin("systemctl", "start", UNIT.name)
+            verify(c["port"])
+            raise
+    print("Updated and verified. Configuration, owner units and Serve mappings left in place.")
+
+
+def offer_serve(c):
+    port = c["port"]
+    print(f"Local dashboard ready at http://127.0.0.1:{port}/")
+    if not c["hostname"]:
+        return
+    print("Private access is optional. This app has NO login. Review tailnet policy first.")
+    print("Only authorized devices should reach this port. Exclude TVs and untrusted clients.")
+    if not ask("Have you checked access rules and want to add private TCP Serve now?"):
+        return
+    print("Stop if anyone else is editing Serve. Decline any replacement prompt.")
+    verify(port)
+    serve_status(port)
+    target = f"127.0.0.1:{port}"
+    admin("tailscale", "serve", "--bg", f"--tcp={port}", "tcp://" + target)
+    raw = admin("tailscale", "serve", "status", "--json", capture=True)
+    entry = (json.loads(raw) or {}).get("TCP", {}).get(str(port), {})
+    ensure(entry.get("TCPForward") == target,
+           "Mapping could not be verified. Inspect tailscale serve status before retrying.")
+    print(f'Private bookmark: http://{c["hostname"]}:{port}/')
+    print("Check from an allowed phone and confirm a denied client cannot connect.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--upgrade", action="store_true")
+    mode.add_argument("--serve", action="store_true", help="offer private Serve for an existing install")
+    mode.add_argument("--check", action="store_true", help="test package without installing")
+    args = parser.parse_args()
+    ensure(os.geteuid() != 0, "Run without sudo.")
+    ensure(sys.version_info >= (3, 9), "Python 3.9 or newer is required.")
+    os.chdir(ROOT)
+    load_config(ROOT / "config.example.json")
+    run("/usr/bin/python3", "-B", "-m", "unittest", "discover", "-s", "tests")
+    if args.check:
+        print("Package checks passed. No installation changes.")
+        return
+    for name in ("sudo", "systemctl", "ss", "systemd-analyze"):
+        ensure(shutil.which(name), f"Missing {name}. See README.md.")
+    if args.upgrade:
+        return upgrade()
+    if args.serve:
+        c = load_config(CONFIG)
+        ensure(c["hostname"], "Set the exact MagicDNS hostname in the config and restart Pi Board first.")
+        verify(c["port"])
+        return offer_serve(c)
+    ensure(not CONFIG.exists(), "Configuration already exists. Use bash update.sh to upgrade.")
+    ensure(shutil.which("tailscale"), "Set up Tailscale first or use the manual instructions.")
+    print("Setup checks Serve with sudo. It will ask separately before adding any mapping.")
+    c, helper = configure()
+    fresh_install(helper)
+    if not ask("Create the pi-board account and install and start the dashboard?"):
+        return
+    free_port(c["port"])
+    bootstrap(c, helper)
+    install_files(ROOT)
+    admin("systemctl", "enable", "--now", UNIT.name)
+    verify(c["port"])
+    if helper:
+        OWNER_UNITS.mkdir(parents=True, exist_ok=True)
+        for name in HELPERS:
+            with (OWNER_UNITS / name).open("xb") as f:
+                f.write((ROOT / "systemd" / name).read_bytes())
+        run("systemctl", "--user", "daemon-reload")
+        run("systemctl", "--user", "enable", "--now", HELPERS[1])
+        run("systemctl", "--user", "start", HELPERS[0])
+    offer_serve(c)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError,
+            KeyboardInterrupt, EOFError) as error:
+        sys.exit(f"Setup stopped ({type(error).__name__}). Check the last step and README.md.")

@@ -1,0 +1,9 @@
+[Unit]
+Description=Export owner timer state and optional backup marker metadata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/pi-board/board.py --config /etc/pi-board/config.json --export-user --marker %h/.config/ledgerhome/backup.last
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=10
