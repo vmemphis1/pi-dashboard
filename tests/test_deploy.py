@@ -62,6 +62,42 @@ class Setup(TestCase):
                 d.offer_serve(self.c)
             self.assertEqual(admin.call_count,1)
 
+    def check_listeners(self, records, target="127.0.0.1:8090"):
+        rows = [
+            f'LISTEN 0 16 {addr}:8090 *:* users:(("process",pid={pid},fd=3))'
+            for addr, pid in records
+        ]
+        status = {"TCP":{"8090":{"TCPForward":target}}}
+        with patch("deploy.listeners", return_value=rows), \
+                patch("deploy.run", side_effect=["42", "86"]), \
+                patch("deploy.admin", side_effect=["192.0.2.7\n2001:db8::7\n", json.dumps(status)]) as admin:
+            d.verify_listeners(8090)
+            if len(rows) > 1:
+                self.assertEqual(admin.call_args_list, [
+                    call("tailscale","ip",capture=True),
+                    call("tailscale","serve","status","--json",capture=True)])
+            else:
+                admin.assert_not_called()
+
+    def test_verify_existing_serve(self):
+        local = ("127.0.0.1",42)
+        ipv4 = ("192.0.2.7",86)
+        ipv6 = ("[2001:db8::7]",86)
+        for rows in ([local], [ipv4,local], [local,ipv6], [ipv6,local,ipv4]):
+            with self.subTest(rows=rows):
+                self.check_listeners(rows)
+
+    def test_verify_rejects_other_owners_or_addresses(self):
+        local = ("127.0.0.1",42)
+        for rows in ([], [local,local], [("127.0.0.1",142)], [("127.0.0.1",None)],
+                     [local,("192.0.2.7",42)], [local,("192.0.2.7",99)],
+                     [local,("192.0.2.8",86)], [local,("0.0.0.0",86)],
+                     [local,("[::]",86)], [local,("*",42)]):
+            with self.subTest(rows=rows), self.assertRaises(SystemExit):
+                self.check_listeners(rows)
+        with self.assertRaisesRegex(SystemExit,"mapping"):
+            self.check_listeners([local,("192.0.2.7",86)], "127.0.0.1:8081")
+
     def test_simulated_install_and_rollback(self):
         temp = Path(self.enter(tempfile.TemporaryDirectory()))
         app = temp / "opt/pi-board"

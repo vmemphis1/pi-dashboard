@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -162,6 +163,56 @@ def install_files(source):
     admin("systemctl", "daemon-reload")
 
 
+def service_pid(name):
+    pid = run("systemctl", "show", "-p", "MainPID", "--value", name, capture=True).strip()
+    ensure(pid.isdecimal() and int(pid) > 0, f"Cannot confirm the running process for {name}.")
+    return pid
+
+
+def verify_listeners(port):
+    """Keep Pi Board loopback-only, allowing an existing private Serve forward."""
+    pid = service_pid(UNIT.name)
+    target = f"{board.LOOPBACK}:{port}"
+    local = []
+    extra = []
+    for line in listeners(port, owner=True):
+        fields = line.split(None, 5)
+        ensure(len(fields) >= 5 and fields[0] == "LISTEN",
+               "Unexpected ss output while verifying dashboard listeners.")
+        owners = set(re.findall(r"\bpid=(\d+)\b", line))
+        if fields[3] == target:
+            local.append(owners)
+        else:
+            extra.append((fields[3], owners))
+    ensure(len(local) == 1,
+           f"Expected one listener at {target}, found {len(local)}. Check sudo ss -ltnp.")
+    ensure(local[0] == {pid},
+           "The loopback socket owner could not be matched to pi-board.service. Check sudo ss -ltnp.")
+    if not extra:
+        return
+
+    # A pre-existing Serve mapping may bind the same port on both Tailscale IPs.
+    # Never accept a wildcard, a LAN address or another process sharing the port.
+    ensure(all(owners and pid not in owners for _, owners in extra),
+           "Extra listener has no visible owner or Pi Board is listening beyond loopback.")
+    daemon = service_pid("tailscaled.service")
+    ensure(all(owners == {daemon} for _, owners in extra),
+           "A process other than Tailscale also listens on the dashboard port.")
+    addresses = admin("tailscale", "ip", capture=True).splitlines()
+    allowed = set()
+    for address in addresses:
+        address = address.strip()
+        if address and address not in ("*", "0.0.0.0", "::"):
+            host = f"[{address}]" if ":" in address else address
+            allowed.update((f"{host}:{port}", f"{host}%tailscale0:{port}"))
+    ensure(all(address in allowed for address, _ in extra),
+           "Extra listener does not match a local Tailscale address.")
+    raw = admin("tailscale", "serve", "status", "--json", capture=True)
+    mapping = ((json.loads(raw) or {}).get("TCP") or {}).get(str(port)) or {}
+    ensure(mapping.get("TCPForward") == target,
+           "The existing Serve mapping does not point to Pi Board. No mapping was changed.")
+
+
 def verify(port):
     for _ in range(30):
         conn = http.client.HTTPConnection(board.LOOPBACK, port, timeout=1)
@@ -177,11 +228,7 @@ def verify(port):
         time.sleep(.5)
     else:
         raise SystemExit("No ready dashboard sample. Check systemctl status pi-board.")
-    pid = run("systemctl", "show", "-p", "MainPID", "--value", UNIT.name, capture=True).strip()
-    lines = listeners(port, owner=True)
-    ensure(pid.isdecimal() and int(pid) > 0 and len(lines) == 1 and
-           f"127.0.0.1:{port}" in lines[0].split() and f"pid={pid}," in lines[0],
-           "Could not confirm the Pi Board loopback listener. Check systemctl and ss.")
+    verify_listeners(port)
 
 
 def upgrade():
@@ -214,6 +261,7 @@ def upgrade():
             install_files(old)
             admin("systemctl", "start", UNIT.name)
             verify(c["port"])
+            print("Previous dashboard restored and verified.", file=sys.stderr)
             raise
     print("Updated and verified. Configuration, owner units and Serve mappings left in place.")
 
