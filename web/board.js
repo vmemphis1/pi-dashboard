@@ -304,7 +304,7 @@ function renderManager() {
   for (const item of rows) {
     const line = make("div","task-row"+(services ? " service" : ""));
     const title = make("div","task-name",item.name);
-    if (services) {
+    if (services && item.state !== "active") {
       const state = make("div","task-state");
       state.append(badge(item.state));
       title.append(state);
