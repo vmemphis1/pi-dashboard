@@ -280,7 +280,6 @@ function renderManager() {
   const high = (row,key) => key === "cpu" ? row.cpu >= 80 : total && row.ram >= total/4;
   byId("services").setAttribute("aria-pressed",String(services));
   byId("processes").setAttribute("aria-pressed",String(!services));
-  byId("warnings").textContent = info?.services?.some(r=>high(r,"cpu") || high(r,"ram")) ? "High usage" : "";
   list.replaceChildren();
   const rows = services ? info?.services : info?.[sortBy];
   if (!rows?.length) {
@@ -308,9 +307,7 @@ function renderManager() {
     if (services) {
       const state = make("div","task-state");
       state.append(badge(item.state));
-      if (item.restarts != null) state.append(make("span","secondary",item.restarts+(item.restarts === 1 ? " auto-restart" : " auto-restarts")));
       title.append(state);
-      if (item.mainOnly) title.append(make("div","secondary","Main process fallback"));
     }
     const age = item.age == null ? "—" : duration(item.age);
     line.append(title,make("span",high(item,"cpu")?"warn":"",item.cpu == null ? "—" : item.cpu.toFixed(1)+"%"),
@@ -330,10 +327,7 @@ function renderManager() {
     }
     list.append(line);
   }
-  note.textContent = (info.warming ? "CPU appears after two samples. " : "")+
-    (services ? "Automatic restarts are counted by systemd. " :
-     "Top 10 by "+sortBy.toUpperCase()+". RAM shows resident memory. "+(info.partial ? "Partial scan. " : ""))+
-    "100% CPU equals one core. Amber marks ≥80% of one core or ≥25% of total RAM.";
+  note.textContent = !services && info.partial ? "Partial scan." : "";
 }
 
 let timer, expiry, previous, deadline = 0;

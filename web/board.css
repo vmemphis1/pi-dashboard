@@ -112,7 +112,6 @@ summary::-webkit-details-marker {display:none}
 summary svg {color:var(--mint)}
 summary .chevron {margin-left:auto; color:var(--muted)}
 details[open] .chevron {transform:rotate(180deg)}
-#warnings {color:#f4c17c; font-size:12px; font-weight:550; letter-spacing:0}
 .manager-body {padding:0 17px 18px}
 .tabs,.operations,.dialog-buttons,.task-state {display:flex; gap:8px; align-items:center; flex-wrap:wrap}
 #manager button,dialog button {width:auto; height:auto; min-height:36px; padding:7px 12px; border-radius:9px; font:550 13px system-ui; background:#212932}
@@ -121,7 +120,7 @@ details[open] .chevron {transform:rotate(180deg)}
 #manager .stop,#manager .task-head button {background:transparent}
 #manager .stop {color:#ffacae}
 #manager .start {color:var(--mint)}
-#manager-note {margin-top:14px}
+#manager-note:not(:empty) {margin-top:14px}
 .task-row {display:grid; grid-template-columns:minmax(0,1fr) 64px 78px 70px; gap:10px; align-items:center; text-align:right; padding:13px 0; border-bottom:1px solid var(--edge); font-size:13px}
 .task-row.service {grid-template-columns:minmax(0,1fr) 64px 78px 70px 154px}
 .task-row>:first-child {text-align:left; overflow-wrap:anywhere}
@@ -160,5 +159,4 @@ dialog input {display:block; font-size:16px; border-radius:9px; border:1px solid
   .task-row,.task-row.service {grid-template-columns:minmax(0,1fr) 57px 70px}
   #manager .operations button {padding:6px 8px}
   .task-row .task-state {flex-direction:column; align-items:flex-start}
-  #warnings:not(:empty) {font-size:11px; max-width:48px}
 }

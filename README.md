@@ -74,9 +74,9 @@ USB backups. Monitoring works without a key or additional service. CPU needs
 two samples, normally about 30 seconds apart.
 
 - **Services** shows configured apps, Tailscale and Pi Board. Memory and CPU
-  come from systemd accounting. Where a counter is missing, a labeled fallback
+  come from systemd accounting. Where a counter is missing, the dashboard
   uses the main process when visible. Uptime is time since activation.
-  Auto-restarts is systemd's current NRestarts count, which can reset.
+
 - **Top processes** lists up to ten visible processes. Select CPU or RAM to
   rank by the corresponding metric. CPU is averaged between samples, with 100%
   representing one logical core. Resident memory can count shared pages more
