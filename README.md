@@ -2,14 +2,15 @@
 
 One private bookmark for a Raspberry Pi 400. Python 3.9+ on 64-bit Raspberry Pi OS,
 systemd, vanilla HTML/CSS/JS and a small original SVG. No packages to install with
-pip or npm. No databases, telemetry, CDN or web controls.
+pip or npm. No databases, telemetry or CDN. The dashboard is view-only by
+default. [Task Manager](#task-manager) has optional key-protected controls.
 Checks are local by default. Only the optional [Mullvad exit check](#optional-mullvad-exit-check)
 contacts an external verification provider.
 Optional [scheduled USB backups](BACKUPS.md) run in a separate system service.
 This project is independent of the linked applications.
 
 **Trust boundary** — the only listener is HTTP on `127.0.0.1`. Use private Tailscale
-TCP Serve for remote access. The app has no login. Any local process and **every**
+TCP Serve for remote access. Viewing status requires no login. Any local process and **every**
 device allowed through the tailnet policy can read the dashboard. The Host check
 and browser restrictions are defense in depth, never authentication. Use a trusted,
 single-owner Pi. Do not use Funnel, LAN forwarding, a public proxy or router port
@@ -65,6 +66,81 @@ The checkout stays on the fetched version, so retrying will check the installed
 files again. Config, optional owner units and Serve mappings stay in place.
 Use manual upgrade for customized system units. Inspect owner unit changes
 separately before copying them.
+
+### Task Manager
+
+Run `bash update.sh` on an existing installation. Open **Task Manager** below
+USB backups. Monitoring works without a key or additional service. CPU needs
+two samples, normally about 30 seconds apart.
+
+- **Services** shows configured apps, Tailscale and Pi Board. Memory and CPU
+  come from systemd accounting. Where a counter is missing, a labeled fallback
+  uses the main process when visible. Uptime is time since activation.
+  Auto-restarts is systemd's current NRestarts count, which can reset.
+- **Top processes** lists up to ten visible processes. Select CPU or RAM to
+  rank by the corresponding metric. CPU is averaged between samples, with 100%
+  representing one logical core. Resident memory can count shared pages more
+  than once. Amber indicates at least 80% of one core or 25% of physical RAM.
+  A dash means a reading is unavailable.
+- The background sampler reads bounded `/proc/PID/stat` data, matches PIDs
+  and start times internally, and skips processes that disappear. The scan
+  stops at 2,048 entries with resident memory or a 250 ms time budget.
+  Only configured app names and known process labels are displayed. Other
+  names become “Other process”. No PIDs, arguments, usernames, raw unit
+  names or environment values are returned by Task Manager.
+
+#### Optional service controls
+
+Only enable controls on a trusted, single-owner Pi. Restrict the dashboard port
+to your own trusted devices first, including checking devices that share your
+Tailscale account. Use the known private TCP Serve bookmark or loopback on the Pi.
+The existing dashboard uses HTTP inside Tailscale. Never submit the key on a
+public or LAN connection, through an untrusted proxy, or on a shared computer.
+A compromised dashboard or browser could capture the key.
+
+```bash
+cd ~/pi-dashboard
+bash update.sh && bash install.sh --controls
+```
+
+Confirm the prompt in a private terminal. Setup tests the private socket and
+systemd read access without starting or stopping any app. **Save the generated
+32-character key in your password manager.** Keep it out of chat, screenshots,
+logs and Git. Setup prints it once and stores only its SHA-256 digest, owned by
+root with mode 0600. Rerun `bash install.sh --controls` to rotate a lost or
+exposed key, or to install helper updates. Ordinary dashboard updates leave the
+helper and its key alone.
+
+After the next refresh, select Start for an inactive or failed app, or Restart
+or Stop for a running app. Close active editing sessions first. Enter your key
+and confirm each action. A queued request only means systemd accepted the job.
+Verify the new state after the next sample. If an action is unconfirmed, check
+the actual service before retrying. These actions leave boot enablement alone.
+
+| Controllable app | Exact system unit |
+| --- | --- |
+| LedgerHome | `ledgerhome.service` |
+| Australian Housing Terminal | `aus-housing-terminal.service` |
+| OpenBB Market Terminal | `openbb-market-terminal.service` |
+
+All other services and individual processes stay view-only. There is no process
+kill, arbitrary unit, command input, or host shutdown action. The unprivileged
+HTTP service validates same-origin JSON POSTs, a custom header and the last
+sample, and limits submissions to one per five seconds. The UI clears the key
+after submission and uses no cookies or browser storage. A private mode-0600
+[systemd socket](https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html)
+accessible to the dashboard account activates a short-lived root helper.
+The helper independently validates the key, action, fixed unit name and live
+unit state. It runs with no Linux capabilities, a read-only filesystem and
+only Unix sockets. It uses fixed systemctl arguments without a shell. The web
+service gets no sudo, polkit grant or new capabilities.
+
+To switch back to monitoring only, run this command. Any job already queued
+may still complete.
+
+```bash
+sudo systemctl disable --now pi-board-control.socket
+```
 
 ### Automatic USB backups
 
@@ -439,7 +515,7 @@ The config accepts 1–12 apps. Each has a `name` and `port`. Optional keys are
 `path` (simple local path), `local_port`, `unit`, `probe` (default false) and
 `icon` (wallet, home, chart, shield or grid). Enable probes only for known local
 web listeners. A TCP connect sends no application bytes and closes immediately.
-No request selects a target, file, unit or command. Service checks use fixed argument
+No probe accepts a target or file from an HTTP request. Service checks use fixed argument
 lists with validated unit names. Missing units or permissions are normal during boot.
 Do not grant extra privileges for a status label.
 
@@ -448,7 +524,8 @@ command. It waits `interval` seconds (15–300, default 30) between completed
 samples. At most eight HTTP workers serve fixed assets and one cached status
 response. Refresh rereads the cache. A sample expires after the interval plus 15
 seconds. Failed fetches clear readings, and a resumed tab requests current status.
-There are no request logs, privileged endpoints or commands triggered by HTTP.
+The HTTP service has no request logs. Only [opt-in service controls](#optional-service-controls)
+can submit a service action. Status reads never trigger commands.
 
 ## Manual upgrade
 
@@ -464,6 +541,16 @@ the verification checks. Do not rerun user creation, overwrite config or recreat
 Serve. Roll back with the same steps and the previous release and config.
 
 ## Uninstall
+
+If app controls were installed, disable them before removing the dashboard.
+Remove only these dedicated files. This invalidates the saved control key.
+
+```bash
+sudo systemctl disable --now pi-board-control.socket
+sudo rm /etc/systemd/system/pi-board-control.socket /etc/systemd/system/pi-board-control@.service
+sudo rm /opt/pi-board/control.py /etc/pi-board/control.sha256
+sudo systemctl daemon-reload
+```
 
 If you enabled [scheduled backups](BACKUPS.md#updates-and-disabling), follow
 the separate removal steps first. The worker uses the pi-board group to share

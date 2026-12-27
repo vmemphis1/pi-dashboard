@@ -1,6 +1,8 @@
 """Interactive Pi Board setup. Never imported by the HTTP service."""
 import argparse
 import grp
+import hashlib
+import secrets
 import http.client
 import json
 import os
@@ -409,9 +411,72 @@ def install_network(*, exit_only=False):
     print("Allow one dashboard update interval for the report.")
 
 
+def install_controls():
+    config = load_config(CONFIG)
+    ensure(UNIT.is_file() and APP.is_dir() and not APP.is_symlink()
+           and APP.stat().st_uid == 0 and not APP.stat().st_mode & 0o022
+           and (APP / "board.py").read_bytes() == (ROOT / "board.py").read_bytes(),
+           "Install or update Pi Board first with bash update.sh.")
+    folder = CONFIG.parent
+    ensure(not folder.is_symlink() and folder.stat().st_uid == 0
+           and not folder.stat().st_mode & 0o022, "Check /etc/pi-board ownership.")
+    ensure(any(a.get("unit") in board.APPS for a in config["apps"]),
+           "No supported app services configured.")
+    names = ("pi-board-control.socket", "pi-board-control@.service")
+    paths = [APP / "control.py", folder / "control.sha256", *(UNIT.parent / n for n in names)]
+    for path in paths:
+        if os.path.lexists(path):
+            info = path.lstat()
+            ensure(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == 0
+                   and not info.st_mode & 0o022, "Unexpected control installation file.")
+    if any(path.exists() for path in paths):
+        ensure(all(path.exists() for path in paths)
+               and "ListenStream=/run/pi-board-control.sock" in paths[2].read_text().splitlines()
+               and "ExecStart=/usr/bin/python3 -IB /opt/pi-board/control.py" in paths[3].read_text().splitlines(),
+               "Previous control installation needs manual review.")
+    else:
+        ensure(not os.path.lexists(board.CONTROL), "Control socket path is in use.")
+        for name in names:
+            ensure(board.command(["/usr/bin/systemctl", "show", "--property=LoadState", "--value",
+                                 name.replace("@.", "@test.")], allow_partial=True).strip() == "not-found",
+                   "A control unit already exists. Inspect before continuing.")
+    ensure(sys.stdout.isatty(), "Use an interactive terminal. Never redirect the control key.")
+    print("Restrict dashboard access to trusted devices before enabling controls.")
+    print("Use only the private Tailscale TCP Serve bookmark or local loopback.")
+    print("A short-lived root helper permits Start, Stop and Restart for these units only:")
+    print(", ".join(board.APPS))
+    print("Setup prints a new key once. Save it privately. This replaces any previous key.")
+    if not ask("Enable app controls and generate a new key?"):
+        return
+    key = secrets.token_urlsafe(24)
+    with tempfile.TemporaryDirectory() as tmp:
+        digest = Path(tmp) / "digest"
+        digest.write_text(hashlib.sha256(key.encode("ascii")).hexdigest() + "\n")
+        admin("install", "-m", "0600", digest, paths[1])
+    admin("install", "-m", "0644", ROOT / "control.py", paths[0])
+    for name in names:
+        admin("install", "-m", "0644", ROOT / "systemd" / name, UNIT.parent / name)
+    admin("systemd-analyze", "verify", *paths[2:])
+    admin("systemctl", "daemon-reload")
+    admin("systemctl", "enable", names[0])
+    admin("systemctl", "restart", names[0])
+    admin("systemctl", "is-active", "--quiet", names[0])
+    try:
+        admin("runuser", "-u", "pi-board", "-g", "pi-board", "--", "/usr/bin/python3",
+              "-IB", paths[0], "--check")
+    except subprocess.CalledProcessError:
+        admin("systemctl", "disable", "--now", names[0])
+        raise SystemExit("Control socket check failed. Controls disabled. Check systemd units.") from None
+    print("Control socket and read-only systemd check passed. No apps changed.")
+    print("Save this key in your password manager. Do not share it or paste it in chat.")
+    print(key)
+    print("Open Task Manager after the next dashboard refresh.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--controls", action="store_true", help="opt in to authenticated app controls")
     mode.add_argument("--network", action="store_true", help="enable separate network checks")
     mode.add_argument("--mullvad-exit", action="store_true", help="opt in to external Pi IPv4 verification")
     mode.add_argument("--upgrade", action="store_true")
@@ -428,6 +493,8 @@ def main():
         return
     for name in ("sudo", "systemctl", "ss", "systemd-analyze"):
         ensure(shutil.which(name), f"Missing {name}. See README.md.")
+    if args.controls:
+        return install_controls()
     if args.network or args.mullvad_exit:
         return install_network(exit_only=args.mullvad_exit)
     if args.upgrade:

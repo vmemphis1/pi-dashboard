@@ -1,4 +1,4 @@
-"""Pi Board. A read-only HTTP service and a separate optional user sampler."""
+"""Pi Board. Local HTTP dashboard with optional restricted app controls."""
 import argparse
 from datetime import datetime, timezone
 import concurrent.futures
@@ -99,19 +99,24 @@ def command(args, allow_partial=False):
         return ""
 
 
-def units(names, user=False, upcoming=None):
+def units(names, user=False, upcoming=None, details=None):
     """Only request non-sensitive properties. Query separately from the web process for --user."""
     result = {}
     if not names:
         return result
     args = ["/usr/bin/systemctl"] + (["--user"] if user else [])
-    output = command(args + ["show", "--no-pager", "--property=Id,LoadState,ActiveState,Result,NextElapseUSecRealtime",
+    properties = "Id,LoadState,ActiveState,Result,NextElapseUSecRealtime"
+    if details is not None:
+        properties += ",CPUUsageNSec,MemoryCurrent,ActiveEnterTimestampMonotonic,NRestarts,MainPID"
+    output = command(args + ["show", "--no-pager", "--property=" + properties,
                              "--", *sorted(names)], allow_partial=True)
     for block in output.strip().split("\n\n"):
         info = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         name = info.get("Id")
         if name not in names or info.get("LoadState") != "loaded":
             continue
+        if details is not None:
+            details[name] = info
         state = info.get("ActiveState")
         if state in ("activating", "reloading"):
             state = "starting"
@@ -392,7 +397,117 @@ def application(app, statuses):
             "path": app.get("path", "/"), "status": status, "service": state, "probe": reach}
 
 
-def snapshot(c):
+# Only stable, known labels leave this process. Never read command lines,
+# environments, usernames, file descriptors, or application data.
+PROCESS_LABELS = {name.encode(): name for name in (
+    "python", "python3", "node", "nginx", "systemd", "tailscaled", "pihole-FTL",
+    "unbound", "restic", "sshd", "chromium", "gunicorn", "uvicorn", "redis-server",
+    "postgres", "dbus-daemon", "systemd-journal", "rsyslogd", "cron", "Xorg",
+    "wayfire", "labwc", "firefox", "kworker", "kthreadd", "kswapd0", "bash")}
+CONTROL = Path("/run/pi-board-control.sock")
+APPS = {"ledgerhome.service": "ledger", "aus-housing-terminal.service": "housing",
+        "openbb-market-terminal.service": "markets"}
+VERBS = {"active": ("stop", "restart"), "inactive": ("start",), "failed": ("start",)}
+
+
+def counter(info, name):
+    raw = info.get(name, "")
+    if raw.isdecimal() and len(raw) <= 20 and int(raw) < 2**64 - 1:
+        return int(raw)
+    return None
+
+
+class TaskMonitor:
+    """Only the background sample thread advances these counters."""
+    def __init__(self, root=Path("/proc")):
+        self.root = root
+        self.hz = os.sysconf("SC_CLK_TCK")
+        self.page = os.sysconf("SC_PAGE_SIZE")
+        self.last = {}
+        self.when = None
+
+    def sample(self, config, states, details):
+        now = time.monotonic()
+        elapsed = now - self.when if self.when is not None else 0
+        current, processes, services, titles = {}, {}, [], {}
+        can_control = CONTROL.is_socket()
+
+        def cpu(key, seconds):
+            current[key] = seconds
+            old = self.last.get(key)
+            if old is not None and seconds >= old and elapsed > 0:
+                return round(100 * (seconds - old) / elapsed, 1)
+            return None
+
+        apps = [(a["name"], a.get("unit")) for a in config["apps"]]
+        apps.extend([("Tailscale", "tailscaled.service"), ("Pi Board", "pi-board.service")])
+        for name, unit in apps:
+            info = details.get(unit, {})
+            pid = counter(info, "MainPID")
+            if pid:
+                titles[pid] = name
+        partial = False
+        started = time.monotonic()
+        try:
+            with os.scandir(self.root) as entries:
+                for entry in entries:
+                    if not entry.name.isdecimal():
+                        continue
+                    if len(processes) >= 2048 or time.monotonic() - started > 0.25:
+                        partial = True
+                        break
+                    try:
+                        with open(Path(entry.path) / "stat", "rb") as f:
+                            raw = f.read(4096)
+                        prefix, _, tail = raw.rpartition(b") ")
+                        fields = tail.split()  # State is field 3 in proc_pid_stat(5).
+                        if len(fields) < 22 or fields[0] in (b"Z", b"X"):
+                            continue
+                        pid = int(entry.name)
+                        birth = int(fields[19])
+                        ticks = int(fields[11]) + int(fields[12])
+                        resident = int(fields[21])
+                        if min(ticks, resident, birth) < 0 or not resident:
+                            continue
+                        label = PROCESS_LABELS.get(prefix.partition(b"(")[2], "Other process")
+                        processes[pid] = {"name":titles.get(pid, label),
+                            "cpu":cpu((pid, birth), ticks / self.hz), "ram":resident * self.page,
+                            "age":max(0, int(time.clock_gettime(time.CLOCK_BOOTTIME) - birth / self.hz))}
+                    except (OSError, ValueError, OverflowError):
+                        continue
+        except OSError:
+            partial = True
+        for name, unit in apps:
+            info = details.get(unit, {})
+            state = states.get(unit, "unknown")
+            row = {"name":name, "state":state, "restarts":counter(info,"NRestarts")}
+            if can_control and unit in APPS and state in VERBS:
+                row["control"] = APPS[unit]
+            if state == "active":
+                start = counter(info, "ActiveEnterTimestampMonotonic")
+                if start and start <= now * 1e6:
+                    row["age"] = int(now - start / 1e6)
+                ns = counter(info, "CPUUsageNSec")
+                mem = counter(info, "MemoryCurrent")
+                pid = counter(info, "MainPID")
+                main = processes.get(pid, {})
+                if ns is not None and start:
+                    row["cpu"] = cpu((unit, start), ns / 1e9)
+                else:
+                    row["cpu"] = main.get("cpu")
+                row["ram"] = mem if mem is not None else main.get("ram")
+                if main and (ns is None or not start or mem is None):
+                    row["mainOnly"] = True
+            services.append(row)
+        self.last, self.when = current, now
+        rows = list(processes.values())
+        heavy = sorted(rows, key=lambda r:r["ram"], reverse=True)
+        busy = sorted(heavy, key=lambda r:r["cpu"] or 0, reverse=True)
+        return {"services":services, "cpu":busy[:10], "ram":heavy[:10],
+                "partial":partial, "warming":not elapsed}
+
+
+def snapshot(c, monitor=None):
     v, j, b = c["vpn"], c["job"], c["backup"]
     names = {a["unit"] for a in c["apps"] if "unit" in a} | {v["unit"], v["kill_switch"], b["timer"]}
     if j["scope"] == "system":
@@ -401,7 +516,9 @@ def snapshot(c):
     if v["interface"] == "mullvad":
         names.update(("pi-board-exit.timer", "pi-board-exit.service"))
     upcoming = {}
-    statuses = units(names, upcoming=upcoming)
+    details = {}
+    names.update(("tailscaled.service", "pi-board.service"))
+    statuses = units(names, upcoming=upcoming, details=details)
     apps = [application(app, statuses) for app in c["apps"]]
     network = {"mesh": tailscale(), "interface": interface(v["interface"]),
                "wireguard": statuses.get(v["unit"], "unknown"),
@@ -421,7 +538,13 @@ def snapshot(c):
             job["next"] = data["next"]
     if j["scope"] == "system":
         job.update(job_times(j, now))
-    return {"time": now, "apps": apps, "metrics": metrics(), "network": network,
+    manager = {}
+    if monitor is not None:
+        try:
+            manager = monitor.sample(c, statuses, details)
+        except (OSError, ValueError, OverflowError):
+            pass
+    return {"time": now, "apps": apps, "manager": manager, "metrics": metrics(), "network": network,
             "usb": usb_status(now, b["stale_hours"]),
             "schedule": scheduled_status(statuses, upcoming, now, b["stale_hours"]),
             "job": job, "backup": backup_status(b, statuses, data, now)}
@@ -435,9 +558,10 @@ class Cache:
         self.config = config
 
     def run(self):
+        monitor = TaskMonitor()
         while True:
             try:
-                data = snapshot(self.config)
+                data = snapshot(self.config, monitor)
                 previous = self.sample
                 if previous and previous[1] and self.config["job"]["scope"] == "system":
                     last = previous[1]["job"].get("last")
@@ -483,6 +607,55 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def send_error(self, code, *args):
         self.reply(405 if code == 501 else code)
 
+    def do_POST(self):
+        if self.path != "/api/control" or not CONTROL.is_socket():
+            return self.reply(405)
+
+        def single(key, default=""):
+            values = self.headers.get_all(key)
+            return default if values is None else values[0] if len(values) == 1 else ""
+
+        host = single("Host").lower()
+        auth = single("Authorization")
+        if (host not in self.server.hosts or single("Origin") != "http://" + host
+                or single("Sec-Fetch-Site", "same-origin") != "same-origin"
+                or single("X-Board") != "1" or single("Content-Type") != "application/json"
+                or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{32}", auth)):
+            return self.reply(403)
+        length = single("Content-Length")
+        if ("Transfer-Encoding" in self.headers or not re.fullmatch(r"[1-9][0-9]{0,2}",length)
+                or int(length) > 128):
+            return self.reply(400)
+        try:
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                return self.reply(400)
+            request = json.loads(raw)
+            fields(request, ("app","action"))
+            target, action = request["app"], request["action"]
+            if target not in APPS.values() or action not in ("start", "stop", "restart"):
+                return self.reply(400)
+        except (TypeError, ValueError):
+            return self.reply(400)
+        sample = self.server.cache.read()
+        rows = sample.get("manager", {}).get("services", [])
+        if not any(r.get("control") == target and action in VERBS.get(r["state"], ()) for r in rows):
+            return self.reply(409)
+        with self.server.control_lock:
+            if time.monotonic() < self.server.next_control:
+                return self.reply(429)
+            self.server.next_control = time.monotonic() + 5
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(3)
+                sock.connect(str(CONTROL))
+                sock.sendall(f"{auth[7:]} {target} {action}\n".encode("ascii"))
+                with sock.makefile("rb") as stream:
+                    result = stream.readline(32)
+        except OSError:
+            return self.reply(503)
+        return self.reply({b"queued\n":202, b"denied\n":403, b"changed\n":409}.get(result,503))
+
     def do_GET(self):
         hosts = self.headers.get_all("Host", [])
         if len(hosts) != 1 or hosts[0].lower() not in self.server.hosts:
@@ -508,6 +681,8 @@ class Server(http.server.HTTPServer):
         self.hosts = {f"{h}:{port}" for h in [LOOPBACK, "localhost", config["hostname"]] if h}
         self.assets = {path: ((WEB / filename).read_bytes(), mime)
                        for path, (filename, mime) in ROUTES.items()}
+        self.control_lock = threading.Lock()
+        self.next_control = 0
         self.cache = Cache(config)
         self.slots = threading.BoundedSemaphore(8)
         self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)

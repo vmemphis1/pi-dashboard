@@ -20,6 +20,8 @@
   <symbol id="mesh" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-4 7m8-7 4 7M8 18h8"/></symbol>
   <symbol id="drive" viewBox="0 0 24 24"><path d="M3 14l3-10h12l3 10M3 14h18v6H3zM6 17h1m3 0h1"/></symbol>
   <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
 </svg>
 <main>
   <div id="error" role="alert" hidden></div>
@@ -52,6 +54,29 @@
     <h2><svg><use href="#drive"/></svg>USB backups</h2>
     <div id="storage-rows"></div>
   </section>
+  <details class="panel" id="manager">
+    <summary><svg><use href="#pulse"/></svg>Task Manager<span id="warnings"></span><svg class="chevron"><use href="#chevron"/></svg></summary>
+    <div class="manager-body">
+      <div class="tabs" role="group" aria-label="Task Manager view">
+        <button id="services" aria-pressed="true">Services</button>
+        <button id="processes" aria-pressed="false">Top processes</button>
+      </div>
+      <p id="action-result" role="status" hidden></p>
+      <div id="manager-rows"></div>
+      <div class="secondary" id="manager-note"></div>
+    </div>
+  </details>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="impact"></p>
+    <label for="access">Control key</label>
+    <input id="access" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" autofocus>
+    <p id="confirmation-error" role="alert" hidden></p>
+    <div class="dialog-buttons">
+      <button id="cancel">Cancel</button>
+      <button id="proceed">Confirm</button>
+    </div>
+  </dialog>
 </main>
 <noscript>Enable JavaScript to see local status.</noscript>
 </body>

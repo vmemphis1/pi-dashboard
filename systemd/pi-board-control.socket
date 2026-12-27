@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Pi Board control socket
+
+[Socket]
+ListenStream=/run/pi-board-control.sock
+SocketUser=pi-board
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+Backlog=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

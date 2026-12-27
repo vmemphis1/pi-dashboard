@@ -105,3 +105,60 @@ h2 svg {color:var(--mint)}
 @media (min-width:800px) {
   #storage-rows {display:grid; grid-template-columns:1fr 1fr; column-gap:36px}
 }
+
+#manager {margin-top:20px}
+summary {display:flex; align-items:center; gap:10px; cursor:pointer; font-size:18px; letter-spacing:-.45px; font-weight:640; padding:18px 17px}
+summary::-webkit-details-marker {display:none}
+summary svg {color:var(--mint)}
+summary .chevron {margin-left:auto; color:var(--muted)}
+details[open] .chevron {transform:rotate(180deg)}
+#warnings {color:#f4c17c; font-size:12px; font-weight:550; letter-spacing:0}
+.manager-body {padding:0 17px 18px}
+.tabs,.operations,.dialog-buttons,.task-state {display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+#manager button,dialog button {width:auto; height:auto; min-height:36px; padding:7px 12px; border-radius:9px; font:550 13px system-ui; background:#212932}
+#manager button:disabled {opacity:.45; cursor:wait}
+#manager button[aria-pressed=true] {background:#1d3636; color:var(--mint); border-color:#386961}
+#manager .stop,#manager .task-head button {background:transparent}
+#manager .stop {color:#ffacae}
+#manager .start {color:var(--mint)}
+#manager-note {margin-top:14px}
+.task-row {display:grid; grid-template-columns:minmax(0,1fr) 64px 78px 70px; gap:10px; align-items:center; text-align:right; padding:13px 0; border-bottom:1px solid var(--edge); font-size:13px}
+.task-row.service {grid-template-columns:minmax(0,1fr) 64px 78px 70px 154px}
+.task-row>:first-child {text-align:left; overflow-wrap:anywhere}
+.task-head {font-weight:550; color:var(--muted); padding:10px 0}
+#manager .task-head button {border:0; color:inherit; justify-content:flex-end; padding:0}
+#manager .task-head button[aria-pressed=true] {color:var(--mint)}
+.task-state {margin-top:4px; font-size:12px; font-weight:400}
+.task-name {font-size:14px; font-weight:550}
+.operations,.dialog-buttons {justify-content:flex-end}
+dialog {max-width:min(400px,92vw); padding:22px; color:var(--white); background:var(--panel); border:1px solid #3d4b5a; border-radius:18px}
+dialog::backdrop {background:#04080dc9}
+dialog p {color:var(--muted)}
+dialog input {display:block; font-size:16px; border-radius:9px; border:1px solid #455362; background:var(--bg); padding:10px; width:100%; margin:8px 0 20px}
+#confirmation-error {color:#ff9397}
+#proceed {background:var(--mint); color:#101419}
+#proceed.danger {background:#ffacae}
+@media (min-width:860px) {
+  summary {padding:21px 24px; font-size:20px}
+  .manager-body {padding:0 24px 20px}
+  .task-row {font-size:14px; grid-template-columns:minmax(0,1fr) 110px 120px 100px}
+  .task-row.service {grid-template-columns:minmax(0,1fr) 84px 100px 98px 178px}
+  .task-name {font-size:15px}
+}
+@media (max-width:719px) {
+  .task-row,.task-row.service {grid-template-columns:minmax(0,1fr) 65px 80px; gap:6px; font-size:12px}
+  .task-row .task-age {grid-column:1; text-align:left; color:var(--muted)}
+  .task-age:not(.missing)::before {content:"Up "}
+  .task-age.missing {visibility:hidden}
+  .task-head>:nth-child(n+4) {display:none}
+  .operations {grid-column:2/4; gap:5px}
+  #manager .operations button {padding:6px 10px}
+  .task-row .task-state {gap:3px 8px}
+  .task-name {font-size:13px}
+}
+@media (max-width:420px) {
+  .task-row,.task-row.service {grid-template-columns:minmax(0,1fr) 57px 70px}
+  #manager .operations button {padding:6px 8px}
+  .task-row .task-state {flex-direction:column; align-items:flex-start}
+  #warnings:not(:empty) {font-size:11px; max-width:48px}
+}

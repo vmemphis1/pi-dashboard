@@ -193,6 +193,149 @@ function tasks(job = {}, backup = {}, usb = {}, schedule = {}) {
   byId("tasks").replaceChildren(...rows);
 }
 
+let view = "services", sortBy = "cpu", current, selection, busy = false, queuedAt = 0;
+const actionNames = {start:"Start", stop:"Stop", restart:"Restart"};
+const memory = bytes => bytes == null ? "—" : bytes >= 1024**3 ?
+  gib(bytes)+" GiB" : (bytes/1024**2).toFixed(1)+" MiB";
+
+function showResult(text, error = false) {
+  const node = byId("action-result");
+  node.textContent = text;
+  node.hidden = !text;
+  node.classList.toggle("bad",error);
+}
+function confirmAction(item, action) {
+  if (busy || queuedAt || !current) return;
+  selection = {app:item.control, action};
+  byId("confirm-title").textContent = actionNames[action]+" "+item.name+"?";
+  byId("impact").textContent = action === "start" ? "The service will start now." :
+    "This can interrupt active sessions and unsaved work. "+
+    (action === "stop" ? "The app will stay offline until started again or the next boot." :
+      "The app will be unavailable while it restarts.");
+  byId("proceed").textContent = actionNames[action];
+  byId("proceed").classList.toggle("danger",action !== "start");
+  byId("access").value = "";
+  byId("confirmation-error").hidden = true;
+  byId("confirm").showModal();
+}
+byId("cancel").onclick = () => byId("confirm").close();
+byId("confirm").onclose = () => { selection = null; byId("access").value = ""; };
+byId("proceed").onclick = async () => {
+  if (busy || !selection || !current || Date.now() >= deadline) return;
+  const key = byId("access").value;
+  if (!/^[A-Za-z0-9_-]{32}$/.test(key)) {
+    byId("confirmation-error").textContent = "Enter your 32-character control key.";
+    byId("confirmation-error").hidden = false;
+    return;
+  }
+  const body = JSON.stringify(selection);
+  byId("access").value = "";
+  byId("confirm").close();
+  busy = true;
+  showResult("Submitting request…");
+  renderManager();
+  const cancel = new AbortController();
+  const limit = setTimeout(() => cancel.abort(),6000);
+  try {
+    const response = await fetch("/api/control", {
+      method:"POST", redirect:"error", credentials:"omit", signal:cancel.signal,
+      headers:{"Content-Type":"application/json","X-Board":"1","Authorization":"Bearer "+key}, body
+    });
+    if (response.status === 202) {
+      queuedAt = current?.time || 0;
+      showResult("Request queued. Check the service state after the next update.");
+    } else if (response.status === 403) showResult("Access denied. Check your key and dashboard address.",true);
+    else if (response.status === 409) showResult("Service state changed. Wait for the next update.",true);
+    else if (response.status === 429) showResult("Please wait five seconds between actions.",true);
+    else throw Error();
+  } catch {
+    showResult("Request unconfirmed. Check the service state before retrying.",true);
+  } finally {
+    clearTimeout(limit);
+    busy = false;
+    renderManager();
+  }
+};
+
+function manager(data) {
+  current = data;
+  if (queuedAt && (!data || data.time > queuedAt)) {
+    queuedAt = 0;
+    showResult(data ? "Status updated. Check the latest service state." : "Status unavailable. Verify before retrying.",!data);
+  }
+  if (selection && !data?.manager?.services?.some(r => r.control === selection.app &&
+        (selection.action === "start" ? ["inactive","failed"].includes(r.state) : r.state === "active"))) {
+    byId("confirm").close();
+    showResult("Readings changed. Check service availability before continuing.",true);
+  }
+  renderManager();
+}
+for (const mode of ["services","processes"]) byId(mode).onclick = () => {view=mode; renderManager();};
+function renderManager() {
+  const info = current?.manager;
+  const list = byId("manager-rows");
+  const note = byId("manager-note");
+  const services = view === "services";
+  const total = current?.metrics?.ram?.[1];
+  const high = (row,key) => key === "cpu" ? row.cpu >= 80 : total && row.ram >= total/4;
+  byId("services").setAttribute("aria-pressed",String(services));
+  byId("processes").setAttribute("aria-pressed",String(!services));
+  byId("warnings").textContent = info?.services?.some(r=>high(r,"cpu") || high(r,"ram")) ? "High usage" : "";
+  list.replaceChildren();
+  const rows = services ? info?.services : info?.[sortBy];
+  if (!rows?.length) {
+    note.textContent = services ? "Service readings unavailable." : "No process readings available.";
+    return;
+  }
+  const header = make("div","task-row task-head");
+  header.append(make("span","",services ? "Service" : "Process"));
+  for (const [key,label] of [["cpu","CPU"],["ram","RAM"]]) {
+    const cell = make(services ? "span" : "button","",label+(!services && key===sortBy ? " ↓" : ""));
+    if (!services) {
+      cell.setAttribute("aria-pressed",String(key===sortBy));
+      cell.onclick = () => {sortBy=key; renderManager(); byId("sort-"+key).focus({preventScroll:true});};
+      cell.id = "sort-"+key;
+    }
+    header.append(cell);
+  }
+  header.append(make("span","","Uptime"));
+  if (services) header.append(make("span","operations","Controls"));
+  header.classList.toggle("service",services);
+  list.append(header);
+  for (const item of rows) {
+    const line = make("div","task-row"+(services ? " service" : ""));
+    const title = make("div","task-name",item.name);
+    if (services) {
+      const state = make("div","task-state");
+      state.append(badge(item.state));
+      if (item.restarts != null) state.append(make("span","secondary",item.restarts+(item.restarts === 1 ? " auto-restart" : " auto-restarts")));
+      title.append(state);
+      if (item.mainOnly) title.append(make("div","secondary","Main process fallback"));
+    }
+    const age = item.age == null ? "—" : duration(item.age);
+    line.append(title,make("span",high(item,"cpu")?"warn":"",item.cpu == null ? "—" : item.cpu.toFixed(1)+"%"),
+      make("span",high(item,"ram")?"warn":"",memory(item.ram)),make("span",item.age == null ? "task-age missing" : "task-age",age));
+    if (services) {
+      const ops = make("div","operations");
+      if (item.control) {
+        for (const action of item.state === "active" ? ["restart","stop"] : ["start"]) {
+          const button = make("button",action,actionNames[action]);
+          button.setAttribute("aria-label",actionNames[action]+" "+item.name);
+          button.disabled = busy || !!queuedAt;
+          button.onclick = () => confirmAction(item,action);
+          ops.append(button);
+        }
+      } else ops.append(make("span","secondary","View only"));
+      line.append(ops);
+    }
+    list.append(line);
+  }
+  note.textContent = (info.warming ? "CPU appears after two samples. " : "")+
+    (services ? "Automatic restarts are counted by systemd. " :
+     "Top 10 by "+sortBy.toUpperCase()+". RAM shows resident memory. "+(info.partial ? "Partial scan. " : ""))+
+    "100% CPU equals one core. Amber marks ≥80% of one core or ≥25% of total RAM.";
+}
+
 let timer, expiry, previous, deadline = 0;
 function unavailable(message) {
   byId("error").hidden = false;
@@ -202,6 +345,7 @@ function unavailable(message) {
   applications(previous?.apps || [], false);
   network();
   tasks({name:previous?.job.name});
+  manager(null);
   deadline = 0;
 }
 async function refresh() {
@@ -230,6 +374,7 @@ async function refresh() {
       applications(data.apps, true);
       network(data.network);
       tasks(data.job,data.backup,data.usb,data.schedule);
+      manager(data);
       deadline = start + data.ttl*1000;
       clearTimeout(expiry);
       expiry = setTimeout(() => unavailable("Readings expired. Waiting for new checks…"), deadline-Date.now());

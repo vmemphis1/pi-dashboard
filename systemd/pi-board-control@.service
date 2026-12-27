@@ -1,0 +1,32 @@
+[Unit]
+Description=Handle one authenticated Pi Board service request
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/pi-board/control.py
+User=root
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=4s
+TimeoutStopSec=1s
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+TasksMax=6
+MemoryMax=64M
