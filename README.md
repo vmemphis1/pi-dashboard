@@ -515,6 +515,17 @@ The config accepts 1–12 apps. Each has a `name` and `port`. Optional keys are
 `path` (simple local path), `local_port`, `unit`, `probe` (default false) and
 `icon` (wallet, home, chart, shield or grid). Enable probes only for known local
 web listeners. A TCP connect sends no application bytes and closes immediately.
+Set `link_host` in an app's local config entry to use a specific IPv4 address
+for its tile. For example, add this field to Pi-hole's entry when its admin
+interface requires a direct Tailscale IPv4 link. Use your Pi’s address.
+
+```json
+"link_host": "100.64.0.10"
+```
+
+The tile keeps the configured port and path. Health probes still use loopback.
+Without `link_host`, the tile uses the dashboard's hostname.
+
 No probe accepts a target or file from an HTTP request. Service checks use fixed argument
 lists with validated unit names. Missing units or permissions are normal during boot.
 Do not grant extra privileges for a status label.

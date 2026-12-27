@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 import concurrent.futures
 import http.server
+from ipaddress import IPv4Address
 import json
 import math
 import os
@@ -61,7 +62,10 @@ def validate(c):
                      not host.split(".")[-1].isdigit())))
     require(type(c["apps"]) is list and 1 <= len(c["apps"]) <= 12)
     for app in c["apps"]:
-        fields(app, ("name", "port"), ("unit", "icon", "path", "probe", "local_port"))
+        fields(app, ("name", "port"), ("unit", "icon", "path", "probe", "local_port", "link_host"))
+        if "link_host" in app:
+            require(isinstance(app["link_host"], str))
+            IPv4Address(app["link_host"])
         title(app["name"])
         for p in (app["port"], app.get("local_port", app["port"])):
             number(p, 1, 65535)
@@ -393,8 +397,11 @@ def application(app, statuses):
         status = state
     else:
         status = "unknown"
-    return {"name": app["name"], "icon": app.get("icon", "grid"), "port": app["port"],
-            "path": app.get("path", "/"), "status": status, "service": state, "probe": reach}
+    result = {"name": app["name"], "icon": app.get("icon", "grid"), "port": app["port"],
+              "path": app.get("path", "/"), "status": status, "service": state, "probe": reach}
+    if "link_host" in app:
+        result["link_host"] = app["link_host"]
+    return result
 
 
 # Only stable, known labels leave this process. Never read command lines,

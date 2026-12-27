@@ -66,6 +66,7 @@ function applications(apps, available) {
   byId("apps").replaceChildren(...apps.map(app => {
     const tile = make("a", "tile");
     const link = new URL(location.origin);
+    if (app.link_host) link.hostname = app.link_host;
     link.port = app.port;
     link.pathname = app.path;
     tile.href = link.href;
