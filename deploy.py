@@ -28,8 +28,9 @@ OWNER_UNITS = Path.home() / ".config/systemd/user"
 HELPERS = ("pi-board-signals.service", "pi-board-signals.timer")
 SAMPLER = "pi-board-sampler"
 MARKER = Path.home() / ".config/ledgerhome/backup.last"
+FAVICON = "web/favicon.ico"
 PROGRAM = ("board.py", "check_serve.py", "web/board.js", "web/board.css",
-           "web/index.html", "web/pi.svg")
+           "web/index.html", "web/pi.svg", FAVICON)
 
 
 def ensure(ok, message):
@@ -159,8 +160,8 @@ def bootstrap(c, helper):
         admin("install", "-d", "-o", owner, "-g", "pi-board", "-m", "2750", board.SIGNALS.parent)
 
 
-def install_files(source):
-    for path in PROGRAM:
+def install_files(source, paths=PROGRAM):
+    for path in paths:
         admin("install", "-m", "0644", source / path, APP / path)
     admin("install", "-m", "0644", source / "systemd" / UNIT.name, UNIT)
     admin("systemd-analyze", "verify", UNIT)
@@ -237,12 +238,15 @@ def verify(port):
 
 def upgrade():
     c = load_config(CONFIG)
+    # Older installations have no favicon to validate or back up.
+    adding_favicon = not os.path.lexists(APP / FAVICON)
+    installed = tuple(f for f in PROGRAM if f != FAVICON or not adding_favicon)
     ensure(UNIT.is_file() and not UNIT.is_symlink() and not APP.is_symlink()
            and not (APP / "web").is_symlink() and
            "User=pi-board" in UNIT.read_text().splitlines() and
-           all((APP / f).is_file() and not (APP / f).is_symlink() for f in PROGRAM),
+           all((APP / f).is_file() and not (APP / f).is_symlink() for f in installed),
            "Unrecognized installation. Check the manual upgrade instructions.")
-    if (all((ROOT / f).read_bytes() == (APP / f).read_bytes() for f in PROGRAM)
+    if (not adding_favicon and all((ROOT / f).read_bytes() == (APP / f).read_bytes() for f in PROGRAM)
             and UNIT.read_bytes() == (ROOT / "systemd" / UNIT.name).read_bytes()):
         verify(c["port"])
         print("Installed files are current. Dashboard is responding.")
@@ -251,7 +255,7 @@ def upgrade():
         old = Path(folder)
         (old / "web").mkdir()
         (old / "systemd").mkdir()
-        for f in PROGRAM:
+        for f in installed:
             shutil.copyfile(APP / f, old / f)
         shutil.copyfile(UNIT, old / "systemd" / UNIT.name)
         admin("systemctl", "stop", UNIT.name)
@@ -262,7 +266,9 @@ def upgrade():
         except (Exception, SystemExit, KeyboardInterrupt):
             print("Update failed. Restoring previous program files and unit.", file=sys.stderr)
             admin("systemctl", "stop", UNIT.name)
-            install_files(old)
+            if adding_favicon:
+                admin("rm", "-f", "--", APP / FAVICON)
+            install_files(old, installed)
             admin("systemctl", "start", UNIT.name)
             verify(c["port"])
             print("Previous dashboard restored and verified.", file=sys.stderr)

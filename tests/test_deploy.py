@@ -237,7 +237,9 @@ class Setup(TestCase):
             with self.assertRaises(SystemExit):
                 d.upgrade()
         self.assertEqual((app / "web/pi.svg").read_text(),"previous")
+        (app / d.FAVICON).unlink()
         with patch("deploy.verify"):
             d.upgrade()
+        self.assertEqual((app / d.FAVICON).read_bytes(), (d.ROOT / d.FAVICON).read_bytes())
         self.assertEqual((app / "web/pi.svg").read_bytes(),(d.ROOT / "web/pi.svg").read_bytes())
         self.assertEqual(d.load_config(config), self.c)

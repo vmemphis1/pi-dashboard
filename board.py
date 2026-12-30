@@ -29,7 +29,8 @@ RESULTS = ("ok", "running", "maintaining", "drive", "readonly", "repository",
            "configuration", "failed")
 WEB = Path(__file__).resolve().parent / "web"
 ROUTES = {"/": ("index.html", "text/html"), "/board.css": ("board.css", "text/css"),
-          "/board.js": ("board.js", "text/javascript"), "/pi.svg": ("pi.svg", "image/svg+xml")}
+          "/board.js": ("board.js", "text/javascript"), "/pi.svg": ("pi.svg", "image/svg+xml"),
+          "/favicon.ico": ("favicon.ico", "image/x-icon")}
 STATES = ("active", "inactive", "failed", "starting", "stopping", "unknown")
 UNIT = r"[a-zA-Z0-9][a-zA-Z0-9@_.-]{0,90}"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"

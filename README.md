@@ -388,7 +388,7 @@ from the extracted project. Only installation and service management need sudo.
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin pi-board
 sudo install -d -m 0755 /opt/pi-board/web /etc/pi-board
 sudo install -m 0644 board.py check_serve.py /opt/pi-board/
-sudo install -m 0644 web/board.css web/board.js web/index.html web/pi.svg /opt/pi-board/web/
+sudo install -m 0644 web/board.css web/board.js web/index.html web/pi.svg web/favicon.ico /opt/pi-board/web/
 sudo install -o "$(id -un)" -g pi-board -m 0640 config.json /etc/pi-board/config.json
 sudo install -m 0644 systemd/pi-board.service /etc/systemd/system/
 sudo systemd-analyze verify /etc/systemd/system/pi-board.service
@@ -625,7 +625,7 @@ sudo systemctl disable --now pi-board.service
 sudo rm /etc/systemd/system/pi-board.service
 sudo systemctl daemon-reload
 sudo rm /opt/pi-board/board.py /opt/pi-board/check_serve.py
-sudo rm /opt/pi-board/web/{index.html,board.js,board.css,pi.svg}
+sudo rm /opt/pi-board/web/{index.html,board.js,board.css,pi.svg,favicon.ico}
 sudo rmdir /opt/pi-board/web /opt/pi-board
 sudo rm /etc/pi-board/config.json
 sudo rmdir /etc/pi-board
